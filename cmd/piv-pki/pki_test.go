@@ -1,0 +1,115 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	pki "github.com/smartcard-go/piv-pki"
+	"github.com/smartcard-go/piv-pki/internal/pkcs8"
+)
+
+// TestMain keeps the keys' encryption cheap: a test's keys need no
+// protection.
+func TestMain(m *testing.M) {
+	pkcs8.Iterations = 1000
+	os.Exit(m.Run())
+}
+
+// pivPKI runs the command with args, and is what it wrote and its exit code.
+func pivPKI(t *testing.T, args ...string) (string, int) {
+	t.Helper()
+	var out bytes.Buffer
+	code := run(append([]string{"piv-pki"}, args...), &out, &out)
+	return out.String(), code
+}
+
+func newTestPKI(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("PIV_PKI_PASSPHRASE", "secret")
+	out, code := pivPKI(t, "--dir", dir, "init", "--organization", "Example Org", "--country", "SE",
+		"--base-url", "http://pki.example.com/piv", "--agency-code", "1234", "--system-code", "5678",
+		"--policy-arc", "1.3.6.1.4.1.99999.1")
+	if code != 0 {
+		t.Fatalf("init exits %d: %s", code, out)
+	}
+	if !strings.Contains(out, "Made a piv PKI") || !strings.Contains(out, "1.3.6.1.4.1.99999.1.1") {
+		t.Errorf("init says %q", out)
+	}
+	return dir
+}
+
+func TestInitListRevoke(t *testing.T) {
+	dir := newTestPKI(t)
+	names := pki.DefaultNames(time.Now())
+
+	out, code := pivPKI(t, "--dir", dir, "ca", "list")
+	if code != 0 || !strings.Contains(out, names.Root) || !strings.Contains(out, names.IssuingCA) || !strings.Contains(out, names.ContentSigning) {
+		t.Errorf("ca list exits %d: %s", code, out)
+	}
+
+	out, code = pivPKI(t, "--dir", dir, "--json", "list")
+	if code != 0 {
+		t.Fatalf("list exits %d: %s", code, out)
+	}
+	var rs []pki.Record
+	if err := json.Unmarshal([]byte(out), &rs); err != nil {
+		t.Fatal(err)
+	}
+	var signer string
+	for i := range rs {
+		if rs[i].Kind == pki.RoleContentSigning.String() {
+			signer = rs[i].Serial
+		}
+	}
+	if len(rs) != 3 || signer == "" {
+		t.Fatalf("list: %+v", rs)
+	}
+
+	out, code = pivPKI(t, "--dir", dir, "revoke", "--serial", signer, "--reason", "superseded")
+	if code != 0 || !strings.Contains(out, "Revoked "+signer) || !strings.Contains(out, "Signed the CRL of "+names.IssuingCA) {
+		t.Errorf("revoke exits %d: %s", code, out)
+	}
+	out, _ = pivPKI(t, "--dir", dir, "list")
+	if !strings.Contains(out, "revoked: superseded") {
+		t.Errorf("list after revoking: %s", out)
+	}
+
+	out, code = pivPKI(t, "--dir", dir, "crl", "--days", "7")
+	if code != 0 || strings.Count(out, "Signed the CRL of") != 2 {
+		t.Errorf("crl exits %d: %s", code, out)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	dir := newTestPKI(t)
+	for name, args := range map[string][]string{
+		"https base URL": {"--dir", t.TempDir(), "init", "--organization", "O", "--agency-code", "1234", "--system-code", "5678", "--base-url", "https://pki.example.com"},
+		"no PIV codes":   {"--dir", t.TempDir(), "init", "--organization", "O"},
+		"PIV-I codes":    {"--dir", t.TempDir(), "init", "--organization", "O", "--profile", "piv-i", "--agency-code", "1234"},
+		"init twice":     {"--dir", dir, "init", "--organization", "O", "--agency-code", "1234", "--system-code", "5678"},
+		"revoke what":    {"--dir", dir, "revoke"},
+		"unknown reason": {"--dir", dir, "revoke", "--serial", "1", "--reason", "boredom"},
+	} {
+		if out, code := pivPKI(t, args...); code == 0 {
+			t.Errorf("%s: taken: %s", name, out)
+		}
+	}
+}
+
+// With no PIV_PKI_PASSPHRASE and no terminal, a key's passphrase is asked
+// for nowhere, and the command says so.
+func TestNoPassphrase(t *testing.T) {
+	dir := newTestPKI(t)
+	if err := os.Unsetenv("PIV_PKI_PASSPHRASE"); err != nil {
+		t.Fatal(err)
+	}
+	out, code := pivPKI(t, "--dir", dir, "crl")
+	if code == 0 || !strings.Contains(out, "PIV_PKI_PASSPHRASE") {
+		t.Errorf("crl with no passphrase exits %d: %s", code, out)
+	}
+}

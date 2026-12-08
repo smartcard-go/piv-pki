@@ -122,6 +122,11 @@ linters:
       - comments
       - std-error-handling
     rules:
+      # The PKI reads the files of its own directory, at paths it makes from
+      # names it checks.
+      - path: ^(pki|record)\.go$
+        linters: [ gosec ]
+        text: "G304"
       # The command reads the files its user names: that is what it is for.
       - path: cmd/piv-pki/
         linters: [ gosec ]
