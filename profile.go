@@ -123,6 +123,9 @@ func (c *Config) contentSigningTemplate(name, issuer string, now time.Time) *x50
 		Policies:              []x509.OID{c.Policies.ContentSigning},
 	}
 	c.locate(t, issuer)
+	if u := c.ocspURL(); u != "" {
+		t.OCSPServer = []string{u}
+	}
 	return t
 }
 
@@ -150,6 +153,9 @@ func (c *Config) cardTemplate(slot piv.Slot, pub crypto.PublicKey, holder *Cardh
 		BasicConstraintsValid: true,
 	}
 	c.locate(t, issuer)
+	if u := c.ocspURL(); u != "" {
+		t.OCSPServer = []string{u}
+	}
 	var san sanBuilder
 	switch slot {
 	case piv.SlotAuthentication:

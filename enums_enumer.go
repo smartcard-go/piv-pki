@@ -93,11 +93,11 @@ func (i *Profile) UnmarshalText(text []byte) error {
 	return err
 }
 
-const _RoleName = "rootissuingcontent-signing"
+const _RoleName = "rootissuingcontent-signingocsp-responder"
 
-var _RoleIndex = [...]uint8{0, 4, 11, 26}
+var _RoleIndex = [...]uint8{0, 4, 11, 26, 40}
 
-const _RoleLowerName = "rootissuingcontent-signing"
+const _RoleLowerName = "rootissuingcontent-signingocsp-responder"
 
 func (i Role) String() string {
 	i -= 1
@@ -114,26 +114,30 @@ func _RoleNoOp() {
 	_ = x[RoleRoot-(1)]
 	_ = x[RoleIssuing-(2)]
 	_ = x[RoleContentSigning-(3)]
+	_ = x[RoleOCSPResponder-(4)]
 }
 
-var _RoleValues = []Role{RoleRoot, RoleIssuing, RoleContentSigning}
+var _RoleValues = []Role{RoleRoot, RoleIssuing, RoleContentSigning, RoleOCSPResponder}
 
 var _RoleNameToValueMap = map[string]Role{
 	_RoleName[0:4]:   RoleRoot,
 	_RoleName[4:11]:  RoleIssuing,
 	_RoleName[11:26]: RoleContentSigning,
+	_RoleName[26:40]: RoleOCSPResponder,
 }
 
 var _RoleLowerNameToValueMap = map[string]Role{
 	_RoleLowerName[0:4]:   RoleRoot,
 	_RoleLowerName[4:11]:  RoleIssuing,
 	_RoleLowerName[11:26]: RoleContentSigning,
+	_RoleLowerName[26:40]: RoleOCSPResponder,
 }
 
 var _RoleNames = []string{
 	_RoleName[0:4],
 	_RoleName[4:11],
 	_RoleName[11:26],
+	_RoleName[26:40],
 }
 
 // RoleString retrieves an enum value from the enum constants string name.

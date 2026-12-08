@@ -40,8 +40,10 @@ type Config struct {
 
 	// IssuingCA and ContentSigning name the credentials that issue and sign
 	// for new cards: of the authorities under ca/, the current ones.
-	IssuingCA      string `json:"issuing_ca"`
-	ContentSigning string `json:"content_signing"`
+	// OCSPResponders names each issuing CA's current OCSP responder.
+	IssuingCA      string            `json:"issuing_ca"`
+	ContentSigning string            `json:"content_signing"`
+	OCSPResponders map[string]string `json:"ocsp_responders,omitempty"`
 }
 
 // Policies are a certificate policy for each kind of certificate the PKI
@@ -66,6 +68,7 @@ type Validity struct {
 	Root           int `json:"root_days"`
 	IssuingCA      int `json:"issuing_ca_days"`
 	ContentSigning int `json:"content_signing_days"`
+	OCSPResponder  int `json:"ocsp_responder_days,omitempty"` // 90 where zero
 	Card           int `json:"card_days"`
 }
 
@@ -97,6 +100,7 @@ func DefaultConfig(profile Profile, organization string) Config {
 			Root:           20 * 365,
 			IssuingCA:      10 * 365,
 			ContentSigning: 7 * 365,
+			OCSPResponder:  defaultOCSPResponderDays,
 			Card:           6*365 - 1,
 		},
 		Algorithms: Algorithms{CA: ECCP384, Card: ECCP256},

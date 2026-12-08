@@ -103,8 +103,8 @@ func TestInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 3 {
-		t.Errorf("%d records, not the root's, the issuing CA's and the content signing key's", len(rs))
+	if len(rs) != 4 {
+		t.Errorf("%d records, not the root's, the issuing CA's, the content signing key's and the OCSP responder's", len(rs))
 	}
 
 	checkKeysEncrypted(t, p, names.Root)

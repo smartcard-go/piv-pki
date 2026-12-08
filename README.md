@@ -5,9 +5,9 @@ holds, as FIPS 201-3 and SP 800-73-5 lay them out, the certificates for its
 keys and the objects its issuer signs. It is a Go library, package `pki`, and
 a command, `piv-pki`, on Linux, macOS and Windows.
 
-It is being built. It makes a PKI from scratch, revokes and publishes CRLs,
-and has the certificate profiles of every card slot; enrolling a card comes
-next.
+It makes a PKI from scratch, enrolls cards, with their keys, certificates
+and signed objects, verifies them, and revokes and publishes CRLs,
+certificate bundles and OCSP.
 
 ## Use
 
@@ -15,15 +15,18 @@ next.
 export PIV_PKI_DIR=~/pki                # or --dir; the current directory by default
 piv-pki init --organization "Example Org" --country SE \
     --base-url http://pki.example.com/piv --agency-code 1234 --system-code 5678
-piv-pki ca list                         # the root CA, issuing CA and content signing key
+piv-pki ca list                         # the root CA, issuing CA, content signing key and OCSP responder
+piv-pki enroll --cardholder alice.json --facial-image alice.jpg
 piv-pki list                            # every certificate issued; --json for scripts
 piv-pki verify                          # check the card in the reader against the PKI; --no-pin, --json
 piv-pki revoke --serial 3C94…           # or --card <Card UUID>; signs the CRL
 piv-pki crl                             # sign the CRLs again, before they lapse, and the bundles
+piv-pki serve --listen :8080            # serve publish/ and OCSP under the base URL's path
+piv-pki ca ocsp-responder               # a new OCSP responder, before the one in use lapses
 ```
 
-`init` makes a root CA, an issuing CA it certifies, and a content signing key the
-issuing CA certifies, P-384 by default. Each key is encrypted (PKCS #8, PBES2
+`init` makes a root CA, an issuing CA it certifies, and a content signing key
+and an OCSP responder the issuing CA certifies, P-384 by default. Each key is encrypted (PKCS #8, PBES2
 with PBKDF2 and AES-256, as OpenSSL reads it) with a passphrase from
 `PIV_PKI_PASSPHRASE`, or typed at the terminal.
 
@@ -39,6 +42,12 @@ with PBKDF2 and AES-256, as OpenSSL reads it) with a passphrase from
   the CA certificates it issued. The base URL is http,
   never https: a relying party fetching a CRL over https would have to check
   the server's certificate with that very CRL.
+- **OCSP.** Card and content signing certificates name `<base-url>/ocsp`,
+  which `serve` answers, POST or GET, from the record as it stands: good,
+  revoked, or unknown for a serial the CA never issued. A delegated responder
+  signs the answers; its certificate has id-pkix-ocsp-nocheck and lasts 90
+  days, so issue a new one with `ca ocsp-responder` before then and restart
+  `serve`.
 - **Authorities.** Several issuing CAs and content signing keys can live side by
   side, each named and published at its own URLs, so that a new one takes
   over without breaking the old ones' certificates.

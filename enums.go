@@ -21,6 +21,7 @@ const (
 	RoleRoot           Role = iota + 1 // root
 	RoleIssuing                        // issuing
 	RoleContentSigning                 // content-signing
+	RoleOCSPResponder                  // ocsp-responder
 )
 
 // Algorithm is a key algorithm the PKI generates keys of, as SP 800-78-5

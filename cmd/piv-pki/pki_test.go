@@ -66,7 +66,7 @@ func TestInitListRevoke(t *testing.T) {
 			signer = rs[i].Serial
 		}
 	}
-	if len(rs) != 3 || signer == "" {
+	if len(rs) != 4 || signer == "" { // the root, the issuing CA, content signing and OCSP
 		t.Fatalf("list: %+v", rs)
 	}
 

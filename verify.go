@@ -118,7 +118,7 @@ func (p *PKI) verifyOptions() (x509.VerifyOptions, error) {
 			opts.Roots.AddCert(a.Certificate)
 		case RoleIssuing:
 			opts.Intermediates.AddCert(a.Certificate)
-		case RoleContentSigning:
+		case RoleContentSigning, RoleOCSPResponder:
 		}
 	}
 	return opts, nil

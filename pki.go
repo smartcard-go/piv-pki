@@ -141,7 +141,10 @@ func Init(dir string, config *Config, names Names, passphrase func(name string) 
 	if _, err := p.newAuthority(names.ContentSigning, RoleContentSigning, issuing, issuingKey, c.contentSigningTemplate(names.ContentSigning, names.IssuingCA, now)); err != nil {
 		return nil, err
 	}
-	if err := writeJSON(filepath.Join(dir, "pki.json"), c, 0o644); err != nil {
+	if err := writeJSON(filepath.Join(dir, "pki.json"), p.config, 0o644); err != nil {
+		return nil, err
+	}
+	if _, err := p.NewOCSPResponder(names.IssuingCA); err != nil {
 		return nil, err
 	}
 	for _, a := range []*Authority{root, issuing} {
@@ -362,7 +365,9 @@ func writeJSON(path string, v any, perm os.FileMode) error {
 }
 
 func readJSON(path string, v any) error {
-	b, err := os.ReadFile(path)
+	// Paths are the PKI's own: a serial from a request, as OCSP's, is parsed
+	// as a number and named again in hex first.
+	b, err := os.ReadFile(path) //nolint:gosec // G703, as above
 	if err != nil {
 		return err
 	}
