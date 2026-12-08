@@ -1,6 +1,6 @@
 package pki
 
-//go:generate go tool -modfile=tools/go.mod enumer -type=Profile,Role,Algorithm,Reason,FacialFormat -linecomment -text -output enums_enumer.go
+//go:generate go tool -modfile=tools/go.mod enumer -type=Profile,Role,Algorithm,Reason,FacialFormat,CheckStatus -linecomment -text -output enums_enumer.go
 
 // Profile is which credentials the PKI issues: PIV, FIPS 201-3, or PIV-I,
 // the Federal Bridge's PIV Interoperable profile for issuers outside the
@@ -59,4 +59,15 @@ type FacialFormat int
 const (
 	FacialJPEG2000 FacialFormat = iota // jpeg2000
 	FacialJPEG                         // jpeg
+)
+
+// CheckStatus is how a check of a card came out.
+type CheckStatus int
+
+// The statuses.
+const (
+	CheckPass CheckStatus = iota + 1 // pass
+	CheckWarn                        // warn
+	CheckFail                        // fail
+	CheckSkip                        // skip
 )

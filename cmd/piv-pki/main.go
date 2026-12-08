@@ -53,6 +53,7 @@ func newApp(stdout, stderr io.Writer) *cli.Command {
 			}},
 			{Name: "list", Usage: "list every certificate the PKI has issued", Action: list},
 			enrollCommand(),
+			verifyCommand(),
 			revokeCommand(),
 			crlCommand(),
 		},

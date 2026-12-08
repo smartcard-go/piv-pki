@@ -9,7 +9,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/asn1"
 	"errors"
 	"net/url"
 	"os"
@@ -356,37 +355,13 @@ func TestPIVI(t *testing.T) {
 	}
 }
 
-// fascnOf is the FASC-N a certificate's subject alternative name holds, as a
-// pivFASC-N otherName, or nil.
+// fascnOf is the FASC-N a certificate's subject alternative name holds, or
+// nil.
 func fascnOf(t *testing.T, cert *x509.Certificate) []byte {
 	t.Helper()
-	for _, e := range cert.Extensions {
-		if !e.Id.Equal(oidSubjectAltName) {
-			continue
-		}
-		var names []asn1.RawValue
-		if _, err := asn1.Unmarshal(e.Value, &names); err != nil {
-			t.Fatal(err)
-		}
-		for _, n := range names {
-			if n.Class != asn1.ClassContextSpecific || n.Tag != 0 {
-				continue
-			}
-			var other struct {
-				ID    asn1.ObjectIdentifier
-				Value asn1.RawValue `asn1:"explicit,tag:0"`
-			}
-			if _, err := asn1.UnmarshalWithParams(n.FullBytes, &other, "tag:0"); err != nil {
-				t.Fatal(err)
-			}
-			if other.ID.Equal(piv.OIDFASCN) {
-				var fascn []byte
-				if _, err := asn1.Unmarshal(other.Value.Bytes, &fascn); err != nil {
-					t.Fatal(err)
-				}
-				return fascn
-			}
-		}
+	fascn, err := subjectAltFASCN(cert)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return fascn
 }

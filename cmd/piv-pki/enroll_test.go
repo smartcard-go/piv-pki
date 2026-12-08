@@ -158,3 +158,33 @@ func TestEnrollStops(t *testing.T) {
 		}
 	}
 }
+
+// A card enrolled verifies, with the PIN or without; one revoked fails.
+func TestVerify(t *testing.T) {
+	dir := newTestPKI(t)
+	svc := pcsctest.Use(t)
+	card := pivtest.NewCard()
+	svc.AddReader("Reader 0", &pcsctest.Card{ATR: "\x3B\xFD", Respond: card.Respond})
+	t.Setenv("PIV_ADMIN_KEY", hex.EncodeToString(pivtest.DefaultAdministrationKey))
+	t.Setenv("PIV_PIN", "123456")
+	out, code := pivPKI(t, "--dir", dir, "enroll", "--cardholder", cardholder(t), "--facial-image", photo(t, 600, 800), "--test-fingerprints")
+	if code != 0 {
+		t.Fatalf("enroll exits %d: %s", code, out)
+	}
+	id := regexp.MustCompile(`Card UUID +(\S+)`).FindStringSubmatch(out)[1]
+
+	out, code = pivPKI(t, "--dir", dir, "verify")
+	if code != 0 || !strings.Contains(out, "pass  9A PKI-AUTH") || strings.Contains(out, "fail") {
+		t.Errorf("verify exits %d:\n%s", code, out)
+	}
+	t.Log("\n" + out)
+	if out, code := pivPKI(t, "--dir", dir, "verify", "--no-pin"); code != 0 || !strings.Contains(out, "skip  security object") {
+		t.Errorf("verify --no-pin exits %d:\n%s", code, out)
+	}
+	if _, code := pivPKI(t, "--dir", dir, "revoke", "--card", id, "--reason", "key-compromise"); code != 0 {
+		t.Fatal("revoke failed")
+	}
+	if out, code := pivPKI(t, "--dir", dir, "verify", "--no-pin"); code == 0 || !strings.Contains(out, "fail  9A status") {
+		t.Errorf("verify of a revoked card exits %d:\n%s", code, out)
+	}
+}
