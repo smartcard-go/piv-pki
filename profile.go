@@ -67,8 +67,8 @@ func (c *Config) subject(cn string) pkix.Name {
 
 // rootTemplate is the root CA's certificate: self-signed, a CA with no limit
 // on the path below it, which signs certificates and CRLs.
-func (c *Config) rootTemplate(name string, now time.Time) *x509.Certificate {
-	return &x509.Certificate{
+func (c *Config) rootTemplate(name string, now time.Time) (*x509.Certificate, error) {
+	t := &x509.Certificate{
 		Subject:               c.subject(name),
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.AddDate(0, 0, c.Validity.Root),
@@ -76,6 +76,15 @@ func (c *Config) rootTemplate(name string, now time.Time) *x509.Certificate {
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
+	// Where a relying party finds the CA certificates it issued.
+	if u := c.url(issuedName(name)); u != "" {
+		sia, err := subjectInfoAccess(u)
+		if err != nil {
+			return nil, err
+		}
+		t.ExtraExtensions = append(t.ExtraExtensions, sia)
+	}
+	return t, nil
 }
 
 // issuingTemplate is an issuing CA's certificate: a CA that issues end

@@ -18,7 +18,7 @@ piv-pki init --organization "Example Org" --country SE \
 piv-pki ca list                         # the root CA, issuing CA and content signing key
 piv-pki list                            # every certificate issued; --json for scripts
 piv-pki revoke --serial 3C94…           # or --card <Card UUID>; signs the CRL
-piv-pki crl                             # sign the CRLs again, before they lapse
+piv-pki crl                             # sign the CRLs again, before they lapse, and the bundles
 ```
 
 `init` makes a root CA, an issuing CA it certifies, and a content signing key the
@@ -33,7 +33,9 @@ with PBKDF2 and AES-256, as OpenSSL reads it) with a passphrase from
   needs no registration. The PKI never asserts the federal PIV or PIV-I
   policies; those are the federal PKI's to assert.
 - **URLs.** Certificates name where their issuer's CRL and certificate are:
-  `<base-url>/<CA>.crl` and `<base-url>/<CA>.p7c`. The base URL is http,
+  `<base-url>/<CA>.crl` and `<base-url>/<CA>.p7c`, the certificates issued
+  to that CA. The root's certificate names `<base-url>/<root>-issued.p7c`,
+  the CA certificates it issued. The base URL is http,
   never https: a relying party fetching a CRL over https would have to check
   the server's certificate with that very CRL.
 - **Authorities.** Several issuing CAs and content signing keys can live side by
@@ -47,7 +49,7 @@ The PKI's directory:
 | `pki.json` | the configuration: profile, organization, base URL, policies, FASC-N codes, validity, algorithms |
 | `ca/<name>/` | an authority: `authority.json`, `certificate.pem`, and `key.pem`, encrypted |
 | `issued/<serial>.json` | every certificate issued, and its revocation; private, as it names the cardholders |
-| `publish/` | what is served under the base URL: the CRLs |
+| `publish/` | what is served under the base URL: the CRLs, and the CAs' certificate bundles (`.p7c`) |
 
 ## Install
 

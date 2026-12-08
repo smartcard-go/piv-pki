@@ -112,7 +112,10 @@ func Init(dir string, config *Config, names Names, passphrase func(name string) 
 		return nil, err
 	}
 	root := &Authority{Name: names.Root, Role: RoleRoot, Issuer: names.Root}
-	tmpl := c.rootTemplate(names.Root, now)
+	tmpl, err := c.rootTemplate(names.Root, now)
+	if err != nil {
+		return nil, err
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, rootKey.Public(), rootKey)
 	if err != nil {
 		return nil, fmt.Errorf("pki: the root certificate: %w", err)
@@ -149,6 +152,9 @@ func Init(dir string, config *Config, names Names, passphrase func(name string) 
 		if _, err := p.crl(a, key, DefaultCRLValidity); err != nil {
 			return nil, err
 		}
+	}
+	if err := p.PublishCertificates(); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -323,7 +329,14 @@ func (p *PKI) issue(issuer *Authority, key crypto.Signer, tmpl *x509.Certificate
 	if tmpl.NotAfter.After(issuer.Certificate.NotAfter) {
 		tmpl.NotAfter = issuer.Certificate.NotAfter
 	}
-	tmpl.SerialNumber = nil // a random 20-octet serial, as RFC 5280 §4.1.2.2 has it
+	tmpl.SerialNumber = nil                        // a random 20-octet serial, as RFC 5280 §4.1.2.2 has it
+	if !tmpl.IsCA && len(tmpl.SubjectKeyId) == 0 { // Go makes a CA's
+		id, err := keyID(pub)
+		if err != nil {
+			return nil, err
+		}
+		tmpl.SubjectKeyId = id
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, issuer.Certificate, pub, key)
 	if err != nil {
 		return nil, err

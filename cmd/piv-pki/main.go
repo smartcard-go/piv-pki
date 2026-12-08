@@ -252,7 +252,7 @@ func revoke(_ context.Context, cmd *cli.Command) error {
 func crlCommand() *cli.Command {
 	return &cli.Command{
 		Name:        "crl",
-		Usage:       "sign the CAs' CRLs again, into publish/",
+		Usage:       "sign the CAs' CRLs again, and write their certificate bundles, into publish/",
 		Description: "A CRL lasts --days, never past its CA's expiry: sign it again before then.",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{Name: "ca", Usage: "only these `CA`s; every CA by default"},
@@ -288,7 +288,11 @@ func crl(_ context.Context, cmd *cli.Command) error {
 		}
 		_, _ = fmt.Fprintf(cmd.Root().Writer, "Signed the CRL of %s.\n", name)
 	}
-	return nil
+	if err := p.PublishCertificates(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.Root().Writer, "Wrote the CAs' certificate bundles.")
+	return err
 }
 
 func writeJSON(w io.Writer, v any) error {
