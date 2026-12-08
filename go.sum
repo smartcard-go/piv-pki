@@ -1,7 +1,13 @@
+github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
+github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/smartcard-go/cms v0.0.1 h1:NXqJu4QdBvGyJRb2CFD+UtTObmih958cedYxDxVWMj8=
 github.com/smartcard-go/cms v0.0.1/go.mod h1:bb0+7NayroB9qxxGNZkB7r091cfD1kEhtgVnwbdfVdY=
 github.com/smartcard-go/iso7816 v0.0.3 h1:z09/3zySXJ6eCD8zWHfcmW971OancHa1FmJnH7tMWn8=
 github.com/smartcard-go/iso7816 v0.0.3/go.mod h1:1fLVnxjbWLQbUddTH3w9KPAM4j/bzXnZltJI2oSmoqI=
+github.com/smartcard-go/jpeg2000 v0.0.1 h1:6uqESCv8U8bHq+r2Ep6fqCJ5XOUC+h0n08+FsovWnT4=
+github.com/smartcard-go/jpeg2000 v0.0.1/go.mod h1:SedEU/2KBUEx5xxHNnbXk9BgmOQf6Mf9BcxdHW/7o84=
+github.com/smartcard-go/pcsc v0.0.2 h1:X1i6MZ7K4hPvf04im/EgojSJxOOr7suKoMNXcVrIk3E=
+github.com/smartcard-go/pcsc v0.0.2/go.mod h1:tRW6KkclJ7FDI/RWNutaiEO7YtbQJmnTMvhcm9h9f4s=
 github.com/smartcard-go/piv v0.0.4 h1:T2/nEB0Z6eMYqZh8GZrVdHzDU0xRPnsi9hCMkEF5j6o=
 github.com/smartcard-go/piv v0.0.4/go.mod h1:mIXOwXdTd7g8Xp90USDoDuL41wr/JQRI26uARbwnfWI=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=

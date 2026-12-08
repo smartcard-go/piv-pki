@@ -32,17 +32,20 @@ type Cardholder struct {
 
 	// FASCN names the card, as the CHUID holds it: in the 9A and 9E
 	// certificates.
-	FASCN piv.FASCN `json:"-"`
+	FASCN piv.FASCN `json:"fascn"`
 
 	// CardUUID names the card: in the 9A and 9E certificates.
-	CardUUID uuid.UUID `json:"-"`
+	CardUUID uuid.UUID `json:"card_uuid"`
 
 	// CardholderUUID names the holder across cards, if any: in the 9A
 	// certificate.
-	CardholderUUID uuid.UUID `json:"-"`
+	CardholderUUID uuid.UUID `json:"cardholder_uuid"`
 
 	// Expiry is the card's expiry: no certificate of it outlives it.
-	Expiry time.Time `json:"-"`
+	Expiry time.Time `json:"expiry"`
+
+	// Printed is the card's Printed Information, if any.
+	Printed *piv.PrintedInformation `json:"printed,omitempty"`
 }
 
 // Object identifiers that a template names and Go's x509 package does not.

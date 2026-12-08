@@ -1,6 +1,6 @@
 package pki
 
-//go:generate go tool -modfile=tools/go.mod enumer -type=Profile,Role,Algorithm,Reason -linecomment -text -output enums_enumer.go
+//go:generate go tool -modfile=tools/go.mod enumer -type=Profile,Role,Algorithm,Reason,FacialFormat -linecomment -text -output enums_enumer.go
 
 // Profile is which credentials the PKI issues: PIV, FIPS 201-3, or PIV-I,
 // the Federal Bridge's PIV Interoperable profile for issuers outside the
@@ -48,4 +48,15 @@ const (
 	ReasonCessationOfOperation Reason = 5 // cessation-of-operation
 	ReasonCertificateHold      Reason = 6 // certificate-hold
 	ReasonPrivilegeWithdrawn   Reason = 9 // privilege-withdrawn
+)
+
+// FacialFormat is how a facial image is stored on the card: as JPEG 2000 or
+// JPEG, the two INCITS 385 and SP 800-76-2 allow. JPEG 2000, the zero value,
+// keeps more of a face in the few kilobytes a card holds.
+type FacialFormat int
+
+// The formats.
+const (
+	FacialJPEG2000 FacialFormat = iota // jpeg2000
+	FacialJPEG                         // jpeg
 )

@@ -54,3 +54,25 @@ func passphrases(cmd *cli.Command, confirm bool) func(name string) ([]byte, erro
 		return bytes.Clone(p), nil
 	}
 }
+
+// secret is the secret env holds, or else what is typed at the terminal,
+// without echo, after prompt.
+func secret(cmd *cli.Command, env, prompt string) ([]byte, error) {
+	if v, ok := os.LookupEnv(env); ok {
+		return []byte(v), nil
+	}
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return nil, fmt.Errorf("no terminal to ask at: set %s", env)
+	}
+	_, _ = fmt.Fprint(cmd.Root().ErrWriter, prompt)
+	b, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(cmd.Root().ErrWriter)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("nothing typed: set %s, or type it", env)
+	}
+	return b, nil
+}
