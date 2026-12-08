@@ -375,15 +375,23 @@ func TestFit(t *testing.T) {
 	}
 }
 
-// testCard is a pivtest card as a reader passes it commands: one that holds
-// at most capacity bytes of an object, as a YubiKey holds 3,052, and that
-// fails the PUT DATA of the object failOnce once, as a card pulled out does.
+// testCard is a pivtest card as a reader passes it commands: one that fails
+// the PUT DATA of the object failOnce once, as a card pulled out does, and
+// notes the sizes of the objects it refuses for want of memory, where
+// pivtest's SetObjectCapacity has it hold less than SP 800-73-5's containers.
 type testCard struct {
 	*pivtest.Card
-	capacity int
 	failOnce tlv.Tag
 	refused  []int // the sizes refused for want of memory
 	chained  [][]byte
+}
+
+// smallCard is a card that holds at most capacity bytes of an object, as a
+// YubiKey holds 3,052.
+func smallCard(capacity int) *testCard {
+	sim := pivtest.NewCard()
+	sim.SetObjectCapacity(capacity)
+	return &testCard{Card: sim}
 }
 
 func (c *testCard) Transmit(ctx context.Context, command []byte) ([]byte, error) {
@@ -405,6 +413,7 @@ func (c *testCard) Transmit(ctx context.Context, command []byte) ([]byte, error)
 		}
 		data = append(data, pc.Data...)
 	}
+	size := 0
 	if tag, rest, err := tlv.Decode(data); err == nil && tag.Tag == 0x5C {
 		var object tlv.Tag
 		for _, b := range tag.Value {
@@ -418,17 +427,18 @@ func (c *testCard) Transmit(ctx context.Context, command []byte) ([]byte, error)
 			c.failOnce = 0
 			return []byte{0x6F, 0x00}, nil // no precise diagnosis
 		}
-		if c.capacity > 0 && len(value.Value) > c.capacity {
-			c.refused = append(c.refused, len(value.Value))
-			return []byte{0x6A, 0x84}, nil // not enough memory
-		}
+		size = len(value.Value)
 	}
 	for _, p := range parts[:len(parts)-1] {
 		if _, err := c.Card.Transmit(ctx, p); err != nil {
 			return nil, err
 		}
 	}
-	return c.Card.Transmit(ctx, parts[len(parts)-1])
+	answer, err := c.Card.Transmit(ctx, parts[len(parts)-1])
+	if err == nil && bytes.HasSuffix(answer, []byte{0x6A, 0x84}) { // not enough memory
+		c.refused = append(c.refused, size)
+	}
+	return answer, err
 }
 
 // personEnrollment is A. Person's enrollment, with a portrait and synthetic
@@ -487,7 +497,7 @@ func coversEverything(t *testing.T, p *PKI, c *piv.Card) {
 // fits, and the card's capacity is journaled.
 func TestEnrollSmallCard(t *testing.T) {
 	p := newPKI(t, ProfilePIV)
-	card := &testCard{Card: pivtest.NewCard(), capacity: 3052}
+	card := smallCard(3052)
 	c := selectCard(t, card)
 	e := personEnrollment(t, p)
 	e.FacialImage = portrait(800, 1000) // too large for the card at first
@@ -512,7 +522,7 @@ func TestEnrollSmallCard(t *testing.T) {
 // once.
 func TestEnrollMaxObjectSize(t *testing.T) {
 	p := newPKI(t, ProfilePIV)
-	card := &testCard{Card: pivtest.NewCard(), capacity: 3052}
+	card := smallCard(3052)
 	e := personEnrollment(t, p)
 	e.MaxObjectSize = 3052
 	if _, err := p.Enroll(t.Context(), selectCard(t, card), e); err != nil {
@@ -648,7 +658,7 @@ func TestEnrollDetailedPhoto(t *testing.T) {
 	p := newPKI(t, ProfilePIV)
 	e := personEnrollment(t, p)
 	e.FacialImage, e.MaxObjectSize = grainy(800, 1000), 3052
-	out, err := p.Enroll(t.Context(), selectCard(t, &testCard{Card: pivtest.NewCard(), capacity: 3052}), e)
+	out, err := p.Enroll(t.Context(), selectCard(t, smallCard(3052)), e)
 	if err != nil {
 		t.Fatal(err)
 	}

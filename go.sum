@@ -8,8 +8,8 @@ github.com/smartcard-go/jpeg2000 v0.0.1 h1:6uqESCv8U8bHq+r2Ep6fqCJ5XOUC+h0n08+Fs
 github.com/smartcard-go/jpeg2000 v0.0.1/go.mod h1:SedEU/2KBUEx5xxHNnbXk9BgmOQf6Mf9BcxdHW/7o84=
 github.com/smartcard-go/pcsc v0.0.2 h1:X1i6MZ7K4hPvf04im/EgojSJxOOr7suKoMNXcVrIk3E=
 github.com/smartcard-go/pcsc v0.0.2/go.mod h1:tRW6KkclJ7FDI/RWNutaiEO7YtbQJmnTMvhcm9h9f4s=
-github.com/smartcard-go/piv v0.0.4 h1:T2/nEB0Z6eMYqZh8GZrVdHzDU0xRPnsi9hCMkEF5j6o=
-github.com/smartcard-go/piv v0.0.4/go.mod h1:mIXOwXdTd7g8Xp90USDoDuL41wr/JQRI26uARbwnfWI=
+github.com/smartcard-go/piv v0.0.5 h1:vSUdNnvYHjkU/2xqAUOBLch1CauMwyh7V9tu1spilrY=
+github.com/smartcard-go/piv v0.0.5/go.mod h1:h6lAKjFn6VdOkhqVWZJ25IGSav83hyrpRJfK1WPEEzA=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/urfave/cli/v3 v3.14.0 h1:a8414NQlHJs0c/iBsulKLzlES0n/lEAskbL2LKpU4/s=
