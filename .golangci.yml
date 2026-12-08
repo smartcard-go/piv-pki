@@ -1,0 +1,147 @@
+version: "2"
+run:
+  go: "1.27"
+  tests: true
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - contextcheck
+    - errorlint
+    - forcetypeassert
+    - nilerr
+    - noctx
+    - wastedassign
+    - gosec
+    - copyloopvar
+    - intrange
+    - modernize
+    - perfsprint
+    - prealloc
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - gocritic
+    - revive
+    - misspell
+    - nolintlint
+    - thelper
+    - tparallel
+    - asciicheck
+    - bidichk
+    - containedctx
+    - dupword
+    - durationcheck
+    - errname
+    - exhaustive
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gochecksumtype
+    - gocognit
+    - gocyclo
+    - goprintffuncname
+    - iotamixing
+    - makezero
+    - mirror
+    - nilnesserr
+    - nilnil
+    - predeclared
+    - reassign
+    - recvcheck
+    - sloglint
+    - testableexamples
+    - usetesting
+    - whitespace
+    - godoclint
+    - gomoddirectives
+    - nakedret
+    - nestif
+  settings:
+    gocognit:
+      min-complexity: 30
+    nestif:
+      min-complexity: 8
+    gocyclo:
+      min-complexity: 25
+    exhaustive:
+      default-signifies-exhaustive: true
+    sloglint:
+      no-mixed-args: true
+      kv-only: true
+      context: scope
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - ptrToRefParam
+      settings:
+        hugeParam:
+          sizeThreshold: 128
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: var-declaration
+        - name: var-naming
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      # The command reads the files its user names: that is what it is for.
+      - path: cmd/piv-pki/
+        linters: [ gosec ]
+        text: "G304"
+      - path: example_test\.go
+        linters: [ testableexamples ]
+      - path: _test\.go
+        linters: [ gocognit ]
+      - path: _test\.go
+        linters: [ gosec, forcetypeassert, unparam, gocritic ]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/smartcard-go/piv-pki
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: piv-pki
+
+builds:
+  - id: piv-pki
+    main: ./cmd/piv-pki
+    binary: piv-pki
+    ldflags:
+      - -s -w
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - arm64
+      - amd64
+
+archives:
+  - formats: [ tar.gz ]
+    # Naming files replaces the defaults, so the project's own license and README
+    # are named too.
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_LICENSES/**/*
+    # this name template makes the OS and Arch compatible with the results of `uname`.
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    # use zip for windows archives
+    format_overrides:
+      - goos: windows
+        formats: [ zip ]
+
+nfpms:
+  - &package
+    id: deb
+    ids: [piv-pki]
+    package_name: piv-pki
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    maintainer: Christopher Lillthors <2980023+christopherL91@users.noreply.github.com>
+    vendor: smartcard-go
+    homepage: https://github.com/smartcard-go/piv-pki
+    description: |-
+      A public key infrastructure for PIV cards.
+
+      piv-pki issues the credentials of PIV cards: the certificates for a
+      card's keys, and the objects its issuer signs.
+    license: MIT
+    section: utils
+    formats: [deb]
+    dependencies: [libpcsclite1]
+    recommends: [pcscd]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/piv-pki/LICENSE
+        type: license
+      - src: THIRD_PARTY_LICENSES/
+        dst: /usr/share/doc/piv-pki/third_party_licenses
+        type: tree
+  - <<: *package
+    id: rpm
+    formats: [rpm]
+    dependencies: [pcsc-lite-libs]
+    recommends: [pcsc-lite]
+
+# GitHub's own notes: the merged pull requests, by label, and who made them.
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: smartcard-go
+    name: piv-pki
+  footer: >-
+
+    ---
+
+    Released by [GoReleaser](https://github.com/goreleaser/goreleaser).

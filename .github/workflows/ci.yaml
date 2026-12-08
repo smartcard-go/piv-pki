@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # A vulnerability in a dependency is published without any change here, so
+  # the vulnerability check also runs weekly.
+  schedule:
+    - cron: '17 6 * * 1'
+  # The release runs these first, so a tag on a broken commit publishes nothing.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The organization's CI for a Go module: see smartcard-go/.github.
+  ci:
+    uses: smartcard-go/.github/.github/workflows/go-ci.yaml@v1.1.0

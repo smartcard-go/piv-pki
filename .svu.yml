@@ -1,0 +1,6 @@
+# svu works out the next version for make release. The commits here are not
+# Conventional Commits, so always bump at least the patch; and stay below v1
+# while the API may still change. Tags keep svu's default v prefix, which Go
+# module versions need.
+always: true
+v0: true

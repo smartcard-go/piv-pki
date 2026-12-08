@@ -1,0 +1,19 @@
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+.env
+.claude/
+THIRD_PARTY_LICENSES/
+dist/
+go.work
+go.work.sum
+
+# Editors and the OS
+.idea/
+.DS_Store
+
+# go build ./cmd/piv-pki, run from the repository or its own directory
+/piv-pki
+/cmd/piv-pki/piv-pki
