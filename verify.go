@@ -93,7 +93,8 @@ func (p *PKI) Verify(ctx context.Context, card *piv.Card, pin func(piv.Reference
 		}
 		return v, nil
 	}
-	_, _, err = card.Authenticate(ctx, piv.SlotAuthentication, opts, piv.WithPIN(pin))
+	card.SetPINPrompt(func(_ context.Context, ref piv.Reference) ([]byte, error) { return pin(ref) })
+	_, _, err = card.Authenticate(ctx, piv.SlotAuthentication, opts)
 	v.check("9A PKI-AUTH", err, "the card holds the PIV authentication key")
 	p.verifyObjects(ctx, card, chuid, pin, opts, v)
 	return v, nil
@@ -218,7 +219,7 @@ func (p *PKI) verifyObjects(ctx context.Context, card *piv.Card, chuid *piv.CHUI
 	if err == nil {
 		var b []byte
 		if b, err = pin(ref); err == nil {
-			err = card.Verify(ctx, ref, b)
+			err = card.VerifyPIN(ctx, ref, b)
 			clear(b)
 		}
 	}

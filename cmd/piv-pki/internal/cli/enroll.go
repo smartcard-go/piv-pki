@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -20,18 +20,35 @@ import (
 
 	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/piv"
-	"github.com/urfave/cli/v3"
+	"github.com/spf13/cobra"
 
 	_ "github.com/smartcard-go/jpeg2000" // or JPEG 2000
 
 	pki "github.com/smartcard-go/piv-pki"
 )
 
-func enrollCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "enroll",
-		Usage: "personalize a card for a cardholder: keys, certificates and the signed objects",
-		Description: "The card's four keys are generated on it, proven held by it and certified; then its Card " +
+var administrationAlgorithms = map[string]piv.Algorithm{
+	"3des": piv.TripleDES, "aes128": piv.AES128, "aes192": piv.AES192, "aes256": piv.AES256,
+}
+
+type enrollFlags struct {
+	cardholder       string
+	resume           string
+	facialImage      string
+	facialFormat     string
+	fingerprints     string
+	testFingerprints bool
+	maxObjectSize    int
+	reader           string
+	adminAlgorithm   string
+}
+
+func (a *App) enrollCmd() *cobra.Command {
+	var f enrollFlags
+	cmd := &cobra.Command{
+		Use:   "enroll",
+		Short: "personalize a card for a cardholder: keys, certificates and the signed objects",
+		Long: "The card's four keys are generated on it, proven held by it and certified; then its Card " +
 			"Capability Container, CHUID, Printed Information, facial image and fingerprints are written, signed " +
 			"with the content signing key, and the Security Object over them. The PIN, the PUK and the PIV Card " +
 			"Application Administration Key are left as they are: they are the card's owner's.\n\n" +
@@ -40,37 +57,36 @@ func enrollCommand() *cli.Command {
 			"holds 3,052 bytes of an object, is given a smaller facial image each time it refuses one; " +
 			"--max-object-size says so at once.\n\n" +
 			"The Administration Key is PIV_ADMIN_KEY in hex, and the PIN PIV_PIN, or asked for.",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "cardholder", Usage: "the cardholder, a JSON `FILE`: name, email, upn, fascn, expiry, printed"},
-			&cli.StringFlag{Name: "resume", Usage: "resume the enrollment of the card whose Card `UUID` this is"},
-			&cli.StringFlag{Name: "facial-image", Usage: "the cardholder's photograph, a JPEG, PNG or JPEG 2000 `FILE`"},
-			&cli.StringFlag{Name: "facial-format", Value: pki.FacialJPEG2000.String(), Usage: "store the photograph on the card as `FORMAT`: " + strings.Join(pki.FacialFormatStrings(), " or ")},
-			&cli.StringFlag{Name: "fingerprints", Usage: "the cardholder's fingerprint minutiae, an INCITS 378 `FILE`"},
-			&cli.BoolFlag{Name: "test-fingerprints", Usage: "made-up fingerprint minutiae, which match no one: for test cards"},
-			&cli.IntFlag{Name: "max-object-size", Usage: "the most `BYTES` the card holds of one object: 3052 for a YubiKey"},
-			&cli.StringFlag{Name: "reader", Usage: "the reader whose `NAME` holds this; the only one with a card by default"},
-			&cli.StringFlag{Name: "admin-algorithm", Usage: "the Administration Key's `ALGORITHM`: 3des, aes128, aes192, aes256; by default, the one its length says"},
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.runEnroll(cmd, &f)
 		},
-		Action: enroll,
 	}
+	cmd.Flags().StringVar(&f.cardholder, "cardholder", "", "the cardholder, a JSON file: name, email, upn, fascn, expiry, printed")
+	cmd.Flags().StringVar(&f.resume, "resume", "", "resume the enrollment of the card whose Card UUID this is")
+	cmd.Flags().StringVar(&f.facialImage, "facial-image", "", "the cardholder's photograph, a JPEG, PNG or JPEG 2000 file")
+	cmd.Flags().StringVar(&f.facialFormat, "facial-format", pki.FacialJPEG2000.String(), "store the photograph on the card as format: "+strings.Join(pki.FacialFormatStrings(), " or "))
+	cmd.Flags().StringVar(&f.fingerprints, "fingerprints", "", "the cardholder's fingerprint minutiae, an INCITS 378 file")
+	cmd.Flags().BoolVar(&f.testFingerprints, "test-fingerprints", false, "made-up fingerprint minutiae, which match no one: for test cards")
+	cmd.Flags().IntVar(&f.maxObjectSize, "max-object-size", 0, "the most bytes the card holds of one object: 3052 for a YubiKey")
+	cmd.Flags().StringVar(&f.reader, "reader", "", "the reader whose name holds this; the only one with a card by default")
+	cmd.Flags().StringVar(&f.adminAlgorithm, "admin-algorithm", "", "the Administration Key's algorithm: 3des, aes128, aes192, aes256; by default, the one its length says")
+	return cmd
 }
 
-var administrationAlgorithms = map[string]piv.Algorithm{
-	"3des": piv.TripleDES, "aes128": piv.AES128, "aes192": piv.AES192, "aes256": piv.AES256,
-}
-
-func enroll(ctx context.Context, cmd *cli.Command) error {
-	p, cleanupPass, err := open(cmd)
+func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
+	ctx := cmd.Context()
+	p, cleanupPass, err := a.open()
 	if err != nil {
 		return err
 	}
 	defer cleanupPass()
-	e, cleanupEnroll, err := enrollment(cmd, p)
+	e, cleanupEnroll, err := a.buildEnrollment(cmd, p, f)
 	if err != nil {
 		return err
 	}
 	defer cleanupEnroll()
-	reader, err := pickReader(cmd.String("reader"))
+	reader, err := pickReader(ctx, f.reader)
 	if err != nil {
 		return err
 	}
@@ -78,19 +94,19 @@ func enroll(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", reader, err)
 	}
-	// What was done is reported, and how to resume it, whether or not the
-	// enrollment finished: Do keeps no result with an error.
 	var out *pki.Enrolled
-	_, err = conn.Do(ctx, func(tx *pcsc.Tx) (struct{}, error) {
-		card, err := piv.Select(ctx, tx)
-		if err != nil {
-			return struct{}{}, fmt.Errorf("%s: no PIV card: %w", reader, err)
-		}
-		out, err = p.Enroll(ctx, card, e)
-		return struct{}{}, err
+	ran := false
+	_, err = piv.Do(ctx, conn, func(card *piv.Card) (struct{}, error) {
+		ran = true
+		var eerr error
+		out, eerr = p.Enroll(ctx, card, e)
+		return struct{}{}, eerr
 	})
+	if err != nil && !ran {
+		err = fmt.Errorf("%s: no PIV card: %w", reader, err)
+	}
 	err = errors.Join(err, conn.Close())
-	report(cmd.Root().Writer, reader, e, out)
+	report(a.Out, reader, e, out)
 	if err != nil {
 		if out != nil && out.Journal != nil && !out.Journal.Finished {
 			return fmt.Errorf("%w\n\nThe enrollment stopped. Resume it on the same card with:\n  piv-pki enroll --resume %s%s",
@@ -101,46 +117,45 @@ func enroll(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-// enrollment is the enrollment the command names: a new cardholder's, or one
-// to resume, along with a cleanup callback that zeros the Administration Key
-// and any cached PIN.
-func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, func(), error) {
-	pinFn, cleanupPIN := pinSource(cmd)
-	e := &pki.Enrollment{MaxObjectSize: cmd.Int("max-object-size"), PIN: pinFn}
+func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*pki.Enrollment, func(), error) {
+	pinFn, cleanupPIN := a.pinSource()
+	e := &pki.Enrollment{MaxObjectSize: f.maxObjectSize, PIN: pinFn}
 	cleanup := func() {
 		clear(e.AdministrationKey)
 		cleanupPIN()
 	}
-	format, err := pki.FacialFormatString(cmd.String("facial-format"))
+	format, err := pki.FacialFormatString(f.facialFormat)
 	if err != nil {
 		cleanup()
 		return nil, nil, fmt.Errorf("--facial-format: %w", err)
 	}
 	e.FacialFormat = format
+	hasCardholder := cmd.Flags().Changed("cardholder")
+	hasResume := cmd.Flags().Changed("resume")
 	switch {
-	case cmd.IsSet("cardholder") == cmd.IsSet("resume"):
+	case hasCardholder == hasResume:
 		cleanup()
 		return nil, nil, errors.New("either --cardholder, for a new card, or --resume, for a card whose enrollment stopped")
-	case cmd.IsSet("cardholder"):
-		b, err := os.ReadFile(cmd.String("cardholder"))
+	case hasCardholder:
+		b, err := os.ReadFile(f.cardholder)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		var f pki.CardholderFile
+		var cf pki.CardholderFile
 		d := json.NewDecoder(bytes.NewReader(b))
 		d.DisallowUnknownFields()
-		if err := d.Decode(&f); err != nil {
+		if err := d.Decode(&cf); err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("%s: %w", cmd.String("cardholder"), err)
+			return nil, nil, fmt.Errorf("%s: %w", f.cardholder, err)
 		}
 		c := p.Config()
-		if e.Cardholder, err = c.NewCardholder(&f, time.Now()); err != nil {
+		if e.Cardholder, err = c.NewCardholder(&cf, time.Now()); err != nil {
 			cleanup()
 			return nil, nil, err
 		}
 	default:
-		id, err := uuid.Parse(cmd.String("resume"))
+		id, err := uuid.Parse(f.resume)
 		if err != nil {
 			cleanup()
 			return nil, nil, fmt.Errorf("--resume: %w", err)
@@ -152,30 +167,30 @@ func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, func(), error) {
 		}
 		e.Cardholder = j.Cardholder
 	}
-	if path := cmd.String("facial-image"); path != "" {
-		f, err := os.Open(path)
+	if f.facialImage != "" {
+		file, err := os.Open(f.facialImage)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		defer f.Close()
-		if e.FacialImage, _, err = image.Decode(f); err != nil {
+		defer file.Close()
+		if e.FacialImage, _, err = image.Decode(file); err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("%s: %w", path, err)
+			return nil, nil, fmt.Errorf("%s: %w", f.facialImage, err)
 		}
 	}
 	switch {
-	case cmd.IsSet("fingerprints") && cmd.Bool("test-fingerprints"):
+	case cmd.Flags().Changed("fingerprints") && f.testFingerprints:
 		cleanup()
 		return nil, nil, errors.New("--fingerprints or --test-fingerprints, not both")
-	case cmd.IsSet("fingerprints"):
-		b, err := os.ReadFile(cmd.String("fingerprints"))
+	case cmd.Flags().Changed("fingerprints"):
+		b, err := os.ReadFile(f.fingerprints)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
 		e.Fingerprints = b
-	case cmd.Bool("test-fingerprints"):
+	case f.testFingerprints:
 		b, err := pki.SyntheticFingerprints()
 		if err != nil {
 			cleanup()
@@ -183,7 +198,7 @@ func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, func(), error) {
 		}
 		e.Fingerprints = b
 	}
-	key, err := secret(cmd, "PIV_ADMIN_KEY", "PIV Card Application Administration Key, in hex: ")
+	key, err := a.secret("PIV_ADMIN_KEY", "PIV Card Application Administration Key, in hex: ")
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -193,36 +208,32 @@ func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, func(), error) {
 		cleanup()
 		return nil, nil, errors.New("the Administration Key is not hex")
 	}
-	if name := cmd.String("admin-algorithm"); name != "" {
-		alg, ok := administrationAlgorithms[name]
+	if f.adminAlgorithm != "" {
+		alg, ok := administrationAlgorithms[f.adminAlgorithm]
 		if !ok {
 			cleanup()
-			return nil, nil, fmt.Errorf("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", name)
+			return nil, nil, fmt.Errorf("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", f.adminAlgorithm)
 		}
 		e.AdministrationAlgorithm = alg
 	}
 	return e, cleanup, nil
 }
 
-// resumeFlags are the flags a resumed enrollment wants again: what is not
-// journaled.
-func resumeFlags(cmd *cli.Command) string {
+func resumeFlags(cmd *cobra.Command) string {
 	var b strings.Builder
 	for _, name := range []string{"facial-image", "facial-format", "fingerprints", "max-object-size", "reader", "admin-algorithm"} {
-		if cmd.IsSet(name) {
-			fmt.Fprintf(&b, " --%s %v", name, cmd.Value(name))
+		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
+			fmt.Fprintf(&b, " --%s %s", name, fl.Value.String())
 		}
 	}
-	if cmd.Bool("test-fingerprints") {
+	if fl := cmd.Flags().Lookup("test-fingerprints"); fl != nil && fl.Changed && fl.Value.String() == "true" {
 		b.WriteString(" --test-fingerprints")
 	}
 	return b.String()
 }
 
-// pickReader is the reader whose name holds name, or, where name is empty,
-// the only one that holds a card.
-func pickReader(name string) (pcsc.Reader, error) {
-	readers, err := pcsc.Readers()
+func pickReader(ctx context.Context, name string) (pcsc.Reader, error) {
+	readers, err := pcsc.ReadersContext(ctx)
 	if errors.Is(err, pcsc.ErrNoReadersAvailable) {
 		return "", errors.New("no reader is attached")
 	}
@@ -245,28 +256,6 @@ func pickReader(name string) (pcsc.Reader, error) {
 	return "", fmt.Errorf("%d readers: name one with --reader: %s", len(readers), strings.Join(names, "; "))
 }
 
-// pinSource is the card's PIN, PIV_PIN or asked for, once a run. Call the
-// returned cleanup function to zero the cached PIN when done.
-func pinSource(cmd *cli.Command) (func(piv.Reference) ([]byte, error), func()) {
-	var kept []byte
-	cleanup := func() {
-		clear(kept)
-		kept = nil
-	}
-	fn := func(ref piv.Reference) ([]byte, error) {
-		if kept == nil {
-			p, err := secret(cmd, "PIV_PIN", "The card's PIN ("+ref.String()+"): ")
-			if err != nil {
-				return nil, err
-			}
-			kept = p
-		}
-		return append([]byte(nil), kept...), nil
-	}
-	return fn, cleanup
-}
-
-// report writes what the enrollment did.
 func report(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolled) {
 	if out == nil || out.Journal == nil {
 		return
@@ -290,7 +279,6 @@ func report(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolle
 			pi.IssuerIdentification, pi.OrganizationAffiliation1, pi.OrganizationAffiliation2,
 		}, func(s string) bool { return s == "" }), ", "))
 	}
-	// Every certificate the card holds, issued in this run or an earlier.
 	for _, k := range slices.Sorted(maps.Keys(out.Journal.Certificates)) {
 		line(strings.ToUpper(k)+" certificate", "serial "+out.Journal.Certificates[k])
 	}

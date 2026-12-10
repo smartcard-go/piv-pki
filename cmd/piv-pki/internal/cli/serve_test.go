@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// serve serves the PKI on a free port, and answers what it publishes.
 func TestServe(t *testing.T) {
 	dir := newTestPKI(t)
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -23,10 +22,12 @@ func TestServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		app := newApp(io.Discard, io.Discard)
-		done <- app.Run(ctx, []string{"piv-pki", "--dir", dir, "serve", "--listen", addr})
+		app := &App{Out: io.Discard, Err: io.Discard}
+		cmd := app.NewRootCmd()
+		cmd.SetArgs([]string{"--dir", dir, "serve", "--listen", addr})
+		done <- cmd.ExecuteContext(ctx)
 	}()
-	url := "http://" + addr + "/piv/root.p7c" // newTestPKI's base URL's path
+	url := "http://" + addr + "/piv/root.p7c"
 	var resp *http.Response
 	for range 100 {
 		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -55,7 +56,6 @@ func TestServe(t *testing.T) {
 func TestOCSPResponderCommand(t *testing.T) {
 	dir := newTestPKI(t)
 	out, code := pivPKI(t, "--dir", dir, "ca", "ocsp-responder")
-	// init made today's: one more today is refused, as it would take its name.
 	if code == 0 || !strings.Contains(out, "today's already") {
 		t.Errorf("a second responder today exits %d: %s", code, out)
 	}

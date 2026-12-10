@@ -139,14 +139,15 @@ func TestEnroll(t *testing.T) {
 	if _, _, err := e.card.Authenticate(ctx, piv.SlotCardAuthentication, e.verify); err != nil {
 		t.Errorf("PKI-CAK: %v", err)
 	}
-	if _, _, err := e.card.Authenticate(ctx, piv.SlotAuthentication, e.verify, piv.WithPIN(pin)); err != nil {
+	e.card.SetPINPrompt(func(_ context.Context, ref piv.Reference) ([]byte, error) { return pin(ref) })
+	if _, _, err := e.card.Authenticate(ctx, piv.SlotAuthentication, e.verify); err != nil {
 		t.Errorf("PKI-AUTH: %v", err)
 	}
 
 	chuid := checkCHUID(t, e)
 
 	// The PIN, unchanged, releases what it guards.
-	if err := e.card.Verify(ctx, piv.ApplicationPIN, []byte(testPIN)); err != nil {
+	if err := e.card.VerifyPIN(ctx, piv.ApplicationPIN, []byte(testPIN)); err != nil {
 		t.Fatalf("the PIN: %v", err)
 	}
 	covered, err := e.card.VerifySecurityObject(ctx, e.verify)
@@ -475,7 +476,7 @@ func selectCard(t *testing.T, card iso7816.Transmitter) *piv.Card {
 // covers every object an enrollment writes.
 func coversEverything(t *testing.T, p *PKI, c *piv.Card) {
 	t.Helper()
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte(testPIN)); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte(testPIN)); err != nil {
 		t.Fatal(err)
 	}
 	opts := x509.VerifyOptions{Roots: x509.NewCertPool(), Intermediates: x509.NewCertPool(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}
@@ -614,7 +615,7 @@ func TestEnrollJPEG(t *testing.T) {
 	if out.FacialImage.Format != FacialJPEG {
 		t.Errorf("stored as %v", out.FacialImage.Format)
 	}
-	if err := c.Verify(t.Context(), piv.ApplicationPIN, []byte(testPIN)); err != nil {
+	if err := c.VerifyPIN(t.Context(), piv.ApplicationPIN, []byte(testPIN)); err != nil {
 		t.Fatal(err)
 	}
 	face, err := c.Get[piv.FacialImage](t.Context())

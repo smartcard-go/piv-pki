@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 func pivPKI(t *testing.T, args ...string) (string, int) {
 	t.Helper()
 	var out bytes.Buffer
-	code := run(append([]string{"piv-pki"}, args...), &out, &out)
+	code := Execute(t.Context(), args, &out, &out)
 	return out.String(), code
 }
 
@@ -101,8 +101,6 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
-// With no PIV_PKI_PASSPHRASE and no terminal, a key's passphrase is asked
-// for nowhere, and the command says so.
 func TestNoPassphrase(t *testing.T) {
 	dir := newTestPKI(t)
 	if err := os.Unsetenv("PIV_PKI_PASSPHRASE"); err != nil {

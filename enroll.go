@@ -230,6 +230,9 @@ func (en *enrollment) prepare(ctx context.Context) error {
 	if err := authenticateAdministrator(ctx, en.card, en.e.AdministrationKey, en.e.AdministrationAlgorithm); err != nil {
 		return err
 	}
+	en.card.SetPINPrompt(func(_ context.Context, ref piv.Reference) ([]byte, error) {
+		return en.e.PIN(ref)
+	})
 	return en.sameCard(ctx)
 }
 
@@ -302,9 +305,9 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 		return err
 	}
 	if slot == piv.SlotKeyManagement {
-		err = proveKeyEstablishment(ctx, key, en.e.PIN)
+		err = proveKeyEstablishment(ctx, key)
 	} else {
-		err = proveSigning(ctx, key, en.e.PIN)
+		err = proveSigning(ctx, key)
 	}
 	if err != nil {
 		return fmt.Errorf("the card does not prove it holds the key it generated: %w", err)
@@ -453,7 +456,7 @@ func (en *enrollment) writeSecurityObject(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = en.card.Verify(ctx, ref, pin)
+	err = en.card.VerifyPIN(ctx, ref, pin)
 	clear(pin)
 	if err != nil {
 		return fmt.Errorf("the PIN, to read back the objects it guards: %w", err)
@@ -542,9 +545,9 @@ func authenticateAdministrator(ctx context.Context, card *piv.Card, key []byte, 
 
 // proveSigning has the card sign a certificate request with key: proof that
 // the card holds the key it said it generated.
-func proveSigning(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]byte, error)) error {
+func proveSigning(ctx context.Context, key *piv.Key) error {
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "proof of possession"}},
-		key.Signer(ctx, piv.WithPIN(pin)))
+		key.Signer(ctx))
 	if err != nil {
 		return err
 	}
@@ -565,7 +568,7 @@ func proveSigning(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]
 // forbids to sign: for an elliptic-curve key, ECDH with a key made for it,
 // whose shared secret the PKI computes too; for RSA, a random challenge
 // decrypted.
-func proveKeyEstablishment(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]byte, error)) error {
+func proveKeyEstablishment(ctx context.Context, key *piv.Key) error {
 	switch pub := key.Public().(type) {
 	case *ecdsa.PublicKey:
 		cardKey, err := pub.ECDH()
@@ -580,7 +583,7 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key, pin func(piv.Refer
 		if err != nil {
 			return err
 		}
-		got, err := key.ECDH(ctx, mine.PublicKey(), piv.WithPIN(pin))
+		got, err := key.ECDH(ctx, mine.PublicKey())
 		if err != nil {
 			return err
 		}
@@ -595,7 +598,7 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key, pin func(piv.Refer
 		if err != nil {
 			return err
 		}
-		got, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256}, piv.WithPIN(pin))
+		got, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
 		if err != nil {
 			return err
 		}
