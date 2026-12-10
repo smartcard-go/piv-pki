@@ -71,6 +71,12 @@ func (p *PKI) record(cert *x509.Certificate, r *Record) error {
 
 // Record is the record of the certificate whose serial is serial, in hex.
 func (p *PKI) Record(serial string) (Record, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.recordBySerial(serial)
+}
+
+func (p *PKI) recordBySerial(serial string) (Record, error) {
 	serial = strings.ToUpper(strings.TrimPrefix(strings.TrimPrefix(serial, "0x"), "0X"))
 	n, ok := new(big.Int).SetString(serial, 16)
 	if !ok || n.Sign() <= 0 {
@@ -88,6 +94,12 @@ func (p *PKI) Record(serial string) (Record, error) {
 
 // Records are every certificate the PKI has issued, by serial.
 func (p *PKI) Records() ([]Record, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.records()
+}
+
+func (p *PKI) records() ([]Record, error) {
 	entries, err := os.ReadDir(filepath.Join(p.dir, "issued"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -112,7 +124,13 @@ func (p *PKI) Records() ([]Record, error) {
 // Revoke revokes the certificate whose serial is serial, for reason. Its
 // issuer's next CRL lists it.
 func (p *PKI) Revoke(serial string, reason Reason) (Record, error) {
-	r, err := p.Record(serial)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.revoke(serial, reason)
+}
+
+func (p *PKI) revoke(serial string, reason Reason) (Record, error) {
+	r, err := p.recordBySerial(serial)
 	if err != nil {
 		return Record{}, err
 	}
@@ -132,7 +150,9 @@ func (p *PKI) Revoke(serial string, reason Reason) (Record, error) {
 // RevokeCard revokes every certificate of the card whose Card UUID is
 // cardUUID that is not revoked already: a card lost, or replaced.
 func (p *PKI) RevokeCard(cardUUID string, reason Reason) ([]Record, error) {
-	rs, err := p.Records()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rs, err := p.records()
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +161,7 @@ func (p *PKI) RevokeCard(cardUUID string, reason Reason) ([]Record, error) {
 		if !strings.EqualFold(rs[i].CardUUID, cardUUID) || rs[i].Revoked != nil {
 			continue
 		}
-		r, err := p.Revoke(rs[i].Serial, reason)
+		r, err := p.revoke(rs[i].Serial, reason)
 		if err != nil {
 			return out, err
 		}

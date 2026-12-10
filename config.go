@@ -163,12 +163,17 @@ func (c *Config) Validate() error {
 	if err := checkBaseURL(c.BaseURL); err != nil {
 		errs = append(errs, err)
 	}
-	for name, o := range map[string]x509.OID{
-		"authentication": c.Policies.Authentication, "card_auth": c.Policies.CardAuth,
-		"hardware": c.Policies.Hardware, "content_signing": c.Policies.ContentSigning,
+	for _, p := range []struct {
+		name string
+		oid  x509.OID
+	}{
+		{"authentication", c.Policies.Authentication},
+		{"card_auth", c.Policies.CardAuth},
+		{"hardware", c.Policies.Hardware},
+		{"content_signing", c.Policies.ContentSigning},
 	} {
-		if b, _ := o.MarshalBinary(); len(b) == 0 {
-			errs = append(errs, fmt.Errorf("no %s policy", name))
+		if b, _ := p.oid.MarshalBinary(); len(b) == 0 {
+			errs = append(errs, fmt.Errorf("no %s policy", p.name))
 		}
 	}
 	v := c.Validity

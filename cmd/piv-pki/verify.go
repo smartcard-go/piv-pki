@@ -30,17 +30,20 @@ func verifyCommand() *cli.Command {
 }
 
 func verify(ctx context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanupPass, err := open(cmd)
 	if err != nil {
 		return err
 	}
+	defer cleanupPass()
 	reader, err := pickReader(cmd.String("reader"))
 	if err != nil {
 		return err
 	}
 	var pin func(piv.Reference) ([]byte, error)
 	if !cmd.Bool("no-pin") {
-		pin = pinSource(cmd)
+		var cleanupPIN func()
+		pin, cleanupPIN = pinSource(cmd)
+		defer cleanupPIN()
 	}
 	conn, err := reader.Connect(ctx, pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the check
 	if err != nil {

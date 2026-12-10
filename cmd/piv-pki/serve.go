@@ -27,11 +27,12 @@ func serveCommand() *cli.Command {
 }
 
 func serve(ctx context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanup, err := open(cmd)
 	if err != nil {
 		return err
 	}
 	h, err := p.Handler()
+	cleanup() // responder keys are open; passphrases are no longer needed
 	if err != nil {
 		return err
 	}
@@ -69,10 +70,11 @@ func ocspResponderCommand() *cli.Command {
 			&cli.StringFlag{Name: "issuer", Usage: "the issuing CA's `NAME`; the current one by default"},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			p, err := open(cmd)
+			p, cleanup, err := open(cmd)
 			if err != nil {
 				return err
 			}
+			defer cleanup()
 			issuer := cmd.String("issuer")
 			if issuer == "" {
 				issuer = p.Config().IssuingCA

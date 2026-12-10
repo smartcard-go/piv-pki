@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/x509"
@@ -9,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/smartcard-go/piv-pki/internal/pkcs8"
@@ -27,7 +30,10 @@ import (
 //	ca/<name>/key.pem        its private key, encrypted (PKCS #8, PBES2)
 //	issued/<serial>.json     every certificate the PKI has issued
 //	publish/                 what is served under the base URL: CRLs
+//
+// A PKI is safe for concurrent use once opened or initialized.
 type PKI struct {
+	mu     sync.RWMutex
 	dir    string
 	config Config
 
@@ -199,7 +205,13 @@ func Open(dir string, passphrase func(name string) ([]byte, error)) (*PKI, error
 }
 
 // Config is the PKI's configuration.
-func (p *PKI) Config() Config { return p.config }
+func (p *PKI) Config() Config {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	c := p.config
+	c.OCSPResponders = maps.Clone(p.config.OCSPResponders)
+	return c
+}
 
 // Dir is the PKI's directory.
 func (p *PKI) Dir() string { return p.dir }
@@ -213,6 +225,12 @@ func (p *PKI) now() time.Time {
 
 // Authority is the authority named name.
 func (p *PKI) Authority(name string) (*Authority, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.authority(name)
+}
+
+func (p *PKI) authority(name string) (*Authority, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
 	}
@@ -240,6 +258,12 @@ func (p *PKI) Authority(name string) (*Authority, error) {
 
 // Authorities are the PKI's authorities, by name.
 func (p *PKI) Authorities() ([]*Authority, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.authorities()
+}
+
+func (p *PKI) authorities() ([]*Authority, error) {
 	entries, err := os.ReadDir(filepath.Join(p.dir, "ca"))
 	if err != nil {
 		return nil, err
@@ -249,7 +273,7 @@ func (p *PKI) Authorities() ([]*Authority, error) {
 		if !e.IsDir() {
 			continue
 		}
-		a, err := p.Authority(e.Name())
+		a, err := p.authority(e.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +313,13 @@ func (p *PKI) saveAuthority(a *Authority, key crypto.Signer) error {
 // Signer is the private key of the authority named name, which its
 // passphrase decrypts, checked against its certificate.
 func (p *PKI) Signer(name string) (crypto.Signer, *Authority, error) {
-	a, err := p.Authority(name)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.signerByName(name)
+}
+
+func (p *PKI) signerByName(name string) (crypto.Signer, *Authority, error) {
+	a, err := p.authority(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -402,16 +432,7 @@ func writeFile(path string, b []byte, perm os.FileMode) error {
 // sortedBySerial sorts records by serial.
 func sortedBySerial(rs []Record) []Record {
 	slices.SortFunc(rs, func(a, b Record) int {
-		if len(a.Serial) != len(b.Serial) {
-			return len(a.Serial) - len(b.Serial)
-		}
-		if a.Serial < b.Serial {
-			return -1
-		}
-		if a.Serial > b.Serial {
-			return 1
-		}
-		return 0
+		return cmp.Or(cmp.Compare(len(a.Serial), len(b.Serial)), cmp.Compare(a.Serial, b.Serial))
 	})
 	return rs
 }

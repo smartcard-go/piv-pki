@@ -12,10 +12,17 @@ import (
 
 // passphrases is where the keys' passphrases come from: PIV_PKI_PASSPHRASE,
 // the same for every key, or else typed at the terminal, once a run for each
-// key, and twice where confirm, as for a key being made.
-func passphrases(cmd *cli.Command, confirm bool) func(name string) ([]byte, error) {
+// key, and twice where confirm, as for a key being made. Call the returned
+// cleanup function to zero cached passphrases when done.
+func passphrases(cmd *cli.Command, confirm bool) (func(name string) ([]byte, error), func()) {
 	typed := map[string][]byte{}
-	return func(name string) ([]byte, error) {
+	cleanup := func() {
+		for k, v := range typed {
+			clear(v)
+			delete(typed, k)
+		}
+	}
+	fn := func(name string) ([]byte, error) {
 		if v, ok := os.LookupEnv("PIV_PKI_PASSPHRASE"); ok {
 			return []byte(v), nil
 		}
@@ -42,6 +49,7 @@ func passphrases(cmd *cli.Command, confirm bool) func(name string) ([]byte, erro
 		if confirm {
 			again, err := ask("Again: ")
 			if err != nil {
+				clear(p)
 				return nil, err
 			}
 			defer clear(again)
@@ -53,6 +61,7 @@ func passphrases(cmd *cli.Command, confirm bool) func(name string) ([]byte, erro
 		typed[name] = p
 		return bytes.Clone(p), nil
 	}
+	return fn, cleanup
 }
 
 // secret is the secret env holds, or else what is typed at the terminal,

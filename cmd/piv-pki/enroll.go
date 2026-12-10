@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg" // a photograph in JPEG
 	_ "image/png"  // or PNG
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -59,14 +60,16 @@ var administrationAlgorithms = map[string]piv.Algorithm{
 }
 
 func enroll(ctx context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanupPass, err := open(cmd)
 	if err != nil {
 		return err
 	}
-	e, err := enrollment(cmd, p)
+	defer cleanupPass()
+	e, cleanupEnroll, err := enrollment(cmd, p)
 	if err != nil {
 		return err
 	}
+	defer cleanupEnroll()
 	reader, err := pickReader(cmd.String("reader"))
 	if err != nil {
 		return err
@@ -99,85 +102,106 @@ func enroll(ctx context.Context, cmd *cli.Command) error {
 }
 
 // enrollment is the enrollment the command names: a new cardholder's, or one
-// to resume.
-func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, error) {
-	e := &pki.Enrollment{MaxObjectSize: cmd.Int("max-object-size"), PIN: pinSource(cmd)}
+// to resume, along with a cleanup callback that zeros the Administration Key
+// and any cached PIN.
+func enrollment(cmd *cli.Command, p *pki.PKI) (*pki.Enrollment, func(), error) {
+	pinFn, cleanupPIN := pinSource(cmd)
+	e := &pki.Enrollment{MaxObjectSize: cmd.Int("max-object-size"), PIN: pinFn}
+	cleanup := func() {
+		clear(e.AdministrationKey)
+		cleanupPIN()
+	}
 	format, err := pki.FacialFormatString(cmd.String("facial-format"))
 	if err != nil {
-		return nil, fmt.Errorf("--facial-format: %w", err)
+		cleanup()
+		return nil, nil, fmt.Errorf("--facial-format: %w", err)
 	}
 	e.FacialFormat = format
 	switch {
 	case cmd.IsSet("cardholder") == cmd.IsSet("resume"):
-		return nil, errors.New("either --cardholder, for a new card, or --resume, for a card whose enrollment stopped")
+		cleanup()
+		return nil, nil, errors.New("either --cardholder, for a new card, or --resume, for a card whose enrollment stopped")
 	case cmd.IsSet("cardholder"):
 		b, err := os.ReadFile(cmd.String("cardholder"))
 		if err != nil {
-			return nil, err
+			cleanup()
+			return nil, nil, err
 		}
 		var f pki.CardholderFile
 		d := json.NewDecoder(bytes.NewReader(b))
 		d.DisallowUnknownFields()
 		if err := d.Decode(&f); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmd.String("cardholder"), err)
+			cleanup()
+			return nil, nil, fmt.Errorf("%s: %w", cmd.String("cardholder"), err)
 		}
 		c := p.Config()
 		if e.Cardholder, err = c.NewCardholder(&f, time.Now()); err != nil {
-			return nil, err
+			cleanup()
+			return nil, nil, err
 		}
 	default:
 		id, err := uuid.Parse(cmd.String("resume"))
 		if err != nil {
-			return nil, fmt.Errorf("--resume: %w", err)
+			cleanup()
+			return nil, nil, fmt.Errorf("--resume: %w", err)
 		}
 		j, err := p.Journal(id.String())
 		if err != nil {
-			return nil, fmt.Errorf("--resume: no enrollment of %s to resume: %w", id, err)
+			cleanup()
+			return nil, nil, fmt.Errorf("--resume: no enrollment of %s to resume: %w", id, err)
 		}
 		e.Cardholder = j.Cardholder
 	}
 	if path := cmd.String("facial-image"); path != "" {
 		f, err := os.Open(path)
 		if err != nil {
-			return nil, err
+			cleanup()
+			return nil, nil, err
 		}
 		defer f.Close()
 		if e.FacialImage, _, err = image.Decode(f); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			cleanup()
+			return nil, nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	switch {
 	case cmd.IsSet("fingerprints") && cmd.Bool("test-fingerprints"):
-		return nil, errors.New("--fingerprints or --test-fingerprints, not both")
+		cleanup()
+		return nil, nil, errors.New("--fingerprints or --test-fingerprints, not both")
 	case cmd.IsSet("fingerprints"):
 		b, err := os.ReadFile(cmd.String("fingerprints"))
 		if err != nil {
-			return nil, err
+			cleanup()
+			return nil, nil, err
 		}
 		e.Fingerprints = b
 	case cmd.Bool("test-fingerprints"):
 		b, err := pki.SyntheticFingerprints()
 		if err != nil {
-			return nil, err
+			cleanup()
+			return nil, nil, err
 		}
 		e.Fingerprints = b
 	}
 	key, err := secret(cmd, "PIV_ADMIN_KEY", "PIV Card Application Administration Key, in hex: ")
 	if err != nil {
-		return nil, err
+		cleanup()
+		return nil, nil, err
 	}
+	defer clear(key)
 	if e.AdministrationKey, err = hex.DecodeString(strings.TrimSpace(string(key))); err != nil {
-		return nil, errors.New("the Administration Key is not hex")
+		cleanup()
+		return nil, nil, errors.New("the Administration Key is not hex")
 	}
-	clear(key)
 	if name := cmd.String("admin-algorithm"); name != "" {
 		alg, ok := administrationAlgorithms[name]
 		if !ok {
-			return nil, fmt.Errorf("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", name)
+			cleanup()
+			return nil, nil, fmt.Errorf("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", name)
 		}
 		e.AdministrationAlgorithm = alg
 	}
-	return e, nil
+	return e, cleanup, nil
 }
 
 // resumeFlags are the flags a resumed enrollment wants again: what is not
@@ -221,10 +245,15 @@ func pickReader(name string) (pcsc.Reader, error) {
 	return "", fmt.Errorf("%d readers: name one with --reader: %s", len(readers), strings.Join(names, "; "))
 }
 
-// pinSource is the card's PIN, PIV_PIN or asked for, once a run.
-func pinSource(cmd *cli.Command) func(piv.Reference) ([]byte, error) {
+// pinSource is the card's PIN, PIV_PIN or asked for, once a run. Call the
+// returned cleanup function to zero the cached PIN when done.
+func pinSource(cmd *cli.Command) (func(piv.Reference) ([]byte, error), func()) {
 	var kept []byte
-	return func(ref piv.Reference) ([]byte, error) {
+	cleanup := func() {
+		clear(kept)
+		kept = nil
+	}
+	fn := func(ref piv.Reference) ([]byte, error) {
 		if kept == nil {
 			p, err := secret(cmd, "PIV_PIN", "The card's PIN ("+ref.String()+"): ")
 			if err != nil {
@@ -234,6 +263,7 @@ func pinSource(cmd *cli.Command) func(piv.Reference) ([]byte, error) {
 		}
 		return append([]byte(nil), kept...), nil
 	}
+	return fn, cleanup
 }
 
 // report writes what the enrollment did.
@@ -261,12 +291,7 @@ func report(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolle
 		}, func(s string) bool { return s == "" }), ", "))
 	}
 	// Every certificate the card holds, issued in this run or an earlier.
-	kinds := make([]string, 0, len(out.Journal.Certificates))
-	for k := range out.Journal.Certificates {
-		kinds = append(kinds, k)
-	}
-	slices.Sort(kinds)
-	for _, k := range kinds {
+	for _, k := range slices.Sorted(maps.Keys(out.Journal.Certificates)) {
 		line(strings.ToUpper(k)+" certificate", "serial "+out.Journal.Certificates[k])
 	}
 	if f := out.FacialImage; f.Bytes > 0 {

@@ -137,12 +137,17 @@ type enrollment struct {
 // changes neither the PIN, the PUK, nor the Administration Key: those are the
 // card's owner's.
 func (p *PKI) Enroll(ctx context.Context, card *piv.Card, e *Enrollment) (*Enrolled, error) {
-	if e.Cardholder == nil {
+	if e == nil || e.Cardholder == nil {
 		return nil, errors.New("pki: no cardholder")
 	}
+	if e.PIN == nil {
+		return nil, errors.New("pki: no PIN source")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	en := &enrollment{p: p, card: card, e: e, now: p.now(), out: &Enrolled{Certificates: map[piv.Slot]*x509.Certificate{}}}
 	var err error
-	if en.j, err = p.Journal(e.Cardholder.CardUUID.String()); err == nil {
+	if en.j, err = p.journal(e.Cardholder.CardUUID.String()); err == nil {
 		if en.j.Finished {
 			return nil, fmt.Errorf("%w: %s", ErrEnrolled, e.Cardholder.CardUUID)
 		}
@@ -174,6 +179,12 @@ func (p *PKI) Enroll(ctx context.Context, card *piv.Card, e *Enrollment) (*Enrol
 // Journal is the journal of the enrollment of the card whose Card UUID is
 // cardUUID.
 func (p *PKI) Journal(cardUUID string) (*Journal, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.journal(cardUUID)
+}
+
+func (p *PKI) journal(cardUUID string) (*Journal, error) {
 	var j Journal
 	if err := readJSON(p.journalPath(cardUUID), &j); err != nil {
 		return nil, err
@@ -199,10 +210,10 @@ func (en *enrollment) save() error {
 // administrator, and, resuming, that the card is the one enrolled so far.
 func (en *enrollment) prepare(ctx context.Context) error {
 	var err error
-	if en.issuerKey, en.issuer, err = en.p.Signer(en.p.config.IssuingCA); err != nil {
+	if en.issuerKey, en.issuer, err = en.p.signerByName(en.p.config.IssuingCA); err != nil {
 		return err
 	}
-	if en.signerKey, en.signer, err = en.p.Signer(en.p.config.ContentSigning); err != nil {
+	if en.signerKey, en.signer, err = en.p.signerByName(en.p.config.ContentSigning); err != nil {
 		return err
 	}
 	en.hash = hashFor(en.signer.Certificate)
@@ -307,7 +318,7 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 		return err
 	}
 	if err := en.card.PutCertificate(ctx, slot, cert); err != nil {
-		if _, rerr := en.p.Revoke(serialHex(cert.SerialNumber), ReasonSuperseded); rerr != nil {
+		if _, rerr := en.p.revoke(serialHex(cert.SerialNumber), ReasonSuperseded); rerr != nil {
 			err = errors.Join(err, rerr)
 		}
 		return err
@@ -320,7 +331,7 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 // revokeStray revokes the certificates of the card's slot that the journal
 // does not have written: issued by a run that stopped before it wrote them.
 func (en *enrollment) revokeStray(slot piv.Slot) error {
-	rs, err := en.p.Records()
+	rs, err := en.p.records()
 	if err != nil {
 		return err
 	}
@@ -328,7 +339,7 @@ func (en *enrollment) revokeStray(slot piv.Slot) error {
 	for i := range rs {
 		r := &rs[i]
 		if r.CardUUID == card && r.Kind == kind && r.Revoked == nil && r.Serial != en.j.Certificates[kind] {
-			if _, err := en.p.Revoke(r.Serial, ReasonSuperseded); err != nil {
+			if _, err := en.p.revoke(r.Serial, ReasonSuperseded); err != nil {
 				return err
 			}
 		}
@@ -431,6 +442,9 @@ var stepObjects = map[string]tlv.Tag{
 // as the card holds it: read back, so that objects written in an earlier run
 // are covered as they are. The PIN is verified, for those it guards.
 func (en *enrollment) writeSecurityObject(ctx context.Context) error {
+	if en.e.PIN == nil {
+		return errors.New("pki: no PIN source")
+	}
 	ref, err := en.card.PrimaryPIN(ctx)
 	if err != nil {
 		return err

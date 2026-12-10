@@ -151,6 +151,10 @@ func Decrypt(b, passphrase []byte) (crypto.Signer, error) {
 	if len(info.EncryptedData) == 0 || len(info.EncryptedData)%aes.BlockSize != 0 {
 		return nil, errors.New("pkcs8: the encrypted key is not whole AES blocks")
 	}
+	const maxIterations = 10_000_000
+	if kdf.IterationCount <= 0 || kdf.IterationCount > maxIterations {
+		return nil, fmt.Errorf("pkcs8: PBKDF2 iteration count %d is out of range (1..%d)", kdf.IterationCount, maxIterations)
+	}
 	k, err := pbkdf2.Key(sha256.New, string(passphrase), kdf.Salt, kdf.IterationCount, 32)
 	if err != nil {
 		return nil, err

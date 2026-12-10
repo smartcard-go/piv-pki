@@ -125,7 +125,9 @@ func initPKI(_ context.Context, cmd *cli.Command) error {
 			*name = cmd.String(flag)
 		}
 	}
-	p, err := pki.Init(cmd.Root().String("dir"), &c, names, passphrases(cmd, true))
+	pass, cleanup := passphrases(cmd, true)
+	defer cleanup()
+	p, err := pki.Init(cmd.Root().String("dir"), &c, names, pass)
 	if err != nil {
 		return err
 	}
@@ -141,16 +143,24 @@ func initPKI(_ context.Context, cmd *cli.Command) error {
 	return err
 }
 
-// open is the PKI the command names.
-func open(cmd *cli.Command) (*pki.PKI, error) {
-	return pki.Open(cmd.Root().String("dir"), passphrases(cmd, false))
+// open is the PKI the command names, with a cleanup function that zeros any
+// cached passphrases.
+func open(cmd *cli.Command) (*pki.PKI, func(), error) {
+	pass, cleanup := passphrases(cmd, false)
+	p, err := pki.Open(cmd.Root().String("dir"), pass)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return p, cleanup, nil
 }
 
 func caList(_ context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanup, err := open(cmd)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	as, err := p.Authorities()
 	if err != nil {
 		return err
@@ -177,10 +187,11 @@ func caList(_ context.Context, cmd *cli.Command) error {
 }
 
 func list(_ context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanup, err := open(cmd)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	rs, err := p.Records()
 	if err != nil {
 		return err
@@ -223,10 +234,11 @@ func revoke(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	p, err := open(cmd)
+	p, cleanup, err := open(cmd)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	var revoked []pki.Record
 	if serial := cmd.String("serial"); serial != "" {
 		r, err := p.Revoke(serial, reason)
@@ -266,10 +278,11 @@ func crlCommand() *cli.Command {
 }
 
 func crl(_ context.Context, cmd *cli.Command) error {
-	p, err := open(cmd)
+	p, cleanup, err := open(cmd)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	if cmd.Int("days") <= 0 {
 		return errors.New("--days: a CRL lasts at least a day")
 	}
