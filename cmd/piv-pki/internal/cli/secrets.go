@@ -2,13 +2,29 @@ package cli
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"os"
 
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/termio"
 	"github.com/smartcard-go/piv"
-	"golang.org/x/term"
 )
+
+func (a *App) prompter() termio.Prompter {
+	p := a.Prompter
+	if p.AskSecret == nil && p.AskConfirm == nil && p.IsTerminal == nil {
+		return termio.NewPrompter()
+	}
+	if p.AskSecret == nil {
+		p.AskSecret = termio.DefaultAskSecret
+	}
+	if p.AskConfirm == nil {
+		p.AskConfirm = termio.DefaultAskConfirm
+	}
+	if p.IsTerminal == nil {
+		p.IsTerminal = termio.DefaultIsTerminal
+	}
+	return p
+}
 
 // passphrases is where the keys' passphrases come from: PIV_PKI_PASSPHRASE,
 // the same for every key, or else typed at the terminal, once a run for each
@@ -29,34 +45,21 @@ func (a *App) passphrases(confirm bool) (func(name string) ([]byte, error), func
 		if p, ok := typed[name]; ok {
 			return bytes.Clone(p), nil
 		}
-		fd := int(os.Stdin.Fd())
-		if !term.IsTerminal(fd) {
-			return nil, fmt.Errorf("the passphrase of %s: no terminal to ask at; set PIV_PKI_PASSPHRASE", name)
+		var (
+			p   []byte
+			err error
+		)
+		prompt := "Passphrase of " + name + ": "
+		if confirm {
+			p, err = a.prompter().NewSecret("PIV_PKI_PASSPHRASE", prompt)
+		} else {
+			p, err = a.prompter().Secret("PIV_PKI_PASSPHRASE", prompt)
 		}
-		ask := func(prompt string) ([]byte, error) {
-			_, _ = fmt.Fprint(a.Err, prompt)
-			p, err := term.ReadPassword(fd)
-			_, _ = fmt.Fprintln(a.Err)
-			return p, err
-		}
-		p, err := ask("Passphrase of " + name + ": ")
 		if err != nil {
 			return nil, err
 		}
 		if len(p) == 0 {
-			return nil, errors.New("an empty passphrase")
-		}
-		if confirm {
-			again, err := ask("Again: ")
-			if err != nil {
-				clear(p)
-				return nil, err
-			}
-			defer clear(again)
-			if !bytes.Equal(p, again) {
-				clear(p)
-				return nil, fmt.Errorf("the passphrases of %s differ", name)
-			}
+			return nil, clierr.Usage("an empty passphrase")
 		}
 		typed[name] = p
 		return bytes.Clone(p), nil
@@ -70,18 +73,12 @@ func (a *App) secret(env, prompt string) ([]byte, error) {
 	if v, ok := os.LookupEnv(env); ok {
 		return []byte(v), nil
 	}
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return nil, fmt.Errorf("no terminal to ask at: set %s", env)
-	}
-	_, _ = fmt.Fprint(a.Err, prompt)
-	b, err := term.ReadPassword(fd)
-	_, _ = fmt.Fprintln(a.Err)
+	b, err := a.prompter().Secret(env, prompt)
 	if err != nil {
 		return nil, err
 	}
 	if len(b) == 0 {
-		return nil, fmt.Errorf("nothing typed: set %s, or type it", env)
+		return nil, clierr.Usage("nothing typed: set %s, or type it", env)
 	}
 	return b, nil
 }

@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"errors"
-	"fmt"
-	"text/tabwriter"
+	"io"
 
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/piv"
 	"github.com/spf13/cobra"
@@ -13,10 +13,7 @@ import (
 )
 
 func (a *App) verifyCmd() *cobra.Command {
-	var (
-		readerName string
-		noPIN      bool
-	)
+	var noPIN bool
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "check a card against the PKI: its signatures, certificates, keys and objects",
@@ -32,52 +29,42 @@ func (a *App) verifyCmd() *cobra.Command {
 				return err
 			}
 			defer cleanupPass()
-			reader, err := pickReader(ctx, readerName)
-			if err != nil {
-				return err
-			}
 			var pin func(piv.Reference) ([]byte, error)
 			if !noPIN {
 				var cleanupPIN func()
 				pin, cleanupPIN = a.pinSource()
 				defer cleanupPIN()
 			}
-			conn, err := reader.Connect(ctx, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the check
-			if err != nil {
-				return fmt.Errorf("%s: %w", reader, err)
-			}
-			ran := false
-			v, err := piv.Do(ctx, conn, func(card *piv.Card) (*pki.Verification, error) {
-				ran = true
-				return p.Verify(ctx, card, pin)
+			var (
+				reader pcsc.Reader
+				v      *pki.Verification
+			)
+			err = a.withCard(ctx, func(r pcsc.Reader, card *piv.Card) error {
+				reader = r
+				var verr error
+				v, verr = p.Verify(ctx, card, pin)
+				return verr
 			})
-			if err != nil && !ran {
-				err = fmt.Errorf("%s: no PIV card: %w", reader, err)
-			}
-			if err := errors.Join(err, conn.Close()); err != nil {
+			if err != nil {
 				return err
 			}
-			if a.jsonOut {
-				if err := writeJSON(a.Out, v); err != nil {
-					return err
-				}
-			} else {
-				_, _ = fmt.Fprintf(a.Out, "Card %s in %s:\n", v.CardUUID, reader)
-				tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
+			err = a.report(v, func(w io.Writer) error {
+				s := sheet.New(w)
+				s.Section("Card " + v.CardUUID + " in " + string(reader) + ":")
 				for _, c := range v.Checks {
-					_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", c.Status, c.Name, c.Detail)
+					s.Row(c.Status.String(), c.Name, c.Detail)
 				}
-				if err := tw.Flush(); err != nil {
-					return err
-				}
+				return s.Flush()
+			})
+			if err != nil {
+				return err
 			}
 			if v.Failed() {
-				return errors.New("the card fails the PKI's checks")
+				return clierr.Explain("the card fails the PKI's checks", clierr.ErrNotVerified)
 			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&readerName, "reader", "", "the reader whose name holds this; the only one with a card by default")
 	cmd.Flags().BoolVar(&noPIN, "no-pin", false, "skip what the PIN guards")
 	return cmd
 }

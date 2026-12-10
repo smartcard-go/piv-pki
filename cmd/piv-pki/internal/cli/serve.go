@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
 )
 
 func (a *App) serveCmd() *cobra.Command {
-	listenAddr := cmp.Or(os.Getenv("PIV_PKI_LISTEN"), ":8080")
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "serve the CRLs, certificate bundles and OCSP over HTTP, under the base URL's path",
@@ -34,7 +32,7 @@ func (a *App) serveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", listenAddr)
+			l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.Listen)
 			if err != nil {
 				return err
 			}
@@ -58,7 +56,8 @@ func (a *App) serveCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&listenAddr, "listen", listenAddr, "the address to listen on")
+	cmd.Flags().StringVar(&a.Listen, "listen", ":8080", "the address to listen on (env PIV_PKI_LISTEN)")
+	_ = cmd.RegisterFlagCompletionFunc("listen", completeListenAddrs)
 	return cmd
 }
 
@@ -86,5 +85,6 @@ func (a *App) ocspResponderCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&issuer, "issuer", "", "the issuing CA's name; the current one by default")
+	_ = cmd.RegisterFlagCompletionFunc("issuer", a.completeIssuingCAs)
 	return cmd
 }

@@ -2,10 +2,8 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg" // a photograph in JPEG
@@ -18,6 +16,8 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/piv"
 	"github.com/spf13/cobra"
@@ -39,7 +39,6 @@ type enrollFlags struct {
 	fingerprints     string
 	testFingerprints bool
 	maxObjectSize    int
-	reader           string
 	adminAlgorithm   string
 }
 
@@ -69,8 +68,15 @@ func (a *App) enrollCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.fingerprints, "fingerprints", "", "the cardholder's fingerprint minutiae, an INCITS 378 file")
 	cmd.Flags().BoolVar(&f.testFingerprints, "test-fingerprints", false, "made-up fingerprint minutiae, which match no one: for test cards")
 	cmd.Flags().IntVar(&f.maxObjectSize, "max-object-size", 0, "the most bytes the card holds of one object: 3052 for a YubiKey")
-	cmd.Flags().StringVar(&f.reader, "reader", "", "the reader whose name holds this; the only one with a card by default")
 	cmd.Flags().StringVar(&f.adminAlgorithm, "admin-algorithm", "", "the Administration Key's algorithm: 3des, aes128, aes192, aes256; by default, the one its length says")
+
+	_ = cmd.MarkFlagFilename("cardholder", "json")
+	_ = cmd.RegisterFlagCompletionFunc("resume", a.completeResumableEnrollments)
+	_ = cmd.MarkFlagFilename("facial-image", "jpg", "jpeg", "png", "jp2", "j2k")
+	_ = cmd.RegisterFlagCompletionFunc("facial-format", completeFacialFormats)
+	_ = cmd.MarkFlagFilename("fingerprints")
+	_ = cmd.RegisterFlagCompletionFunc("max-object-size", completeMaxObjectSizes)
+	_ = cmd.RegisterFlagCompletionFunc("admin-algorithm", completeAdminAlgorithms)
 	return cmd
 }
 
@@ -86,26 +92,17 @@ func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
 		return err
 	}
 	defer cleanupEnroll()
-	reader, err := pickReader(ctx, f.reader)
-	if err != nil {
-		return err
-	}
-	conn, err := reader.Connect(ctx, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the enrollment
-	if err != nil {
-		return fmt.Errorf("%s: %w", reader, err)
-	}
-	var out *pki.Enrolled
-	ran := false
-	_, err = piv.Do(ctx, conn, func(card *piv.Card) (struct{}, error) {
-		ran = true
+
+	var (
+		reader pcsc.Reader
+		out    *pki.Enrolled
+	)
+	err = a.withCard(ctx, func(r pcsc.Reader, card *piv.Card) error {
+		reader = r
 		var eerr error
 		out, eerr = p.Enroll(ctx, card, e)
-		return struct{}{}, eerr
+		return eerr
 	})
-	if err != nil && !ran {
-		err = fmt.Errorf("%s: no PIV card: %w", reader, err)
-	}
-	err = errors.Join(err, conn.Close())
 	report(a.Out, reader, e, out)
 	if err != nil {
 		if out != nil && out.Journal != nil && !out.Journal.Finished {
@@ -118,6 +115,9 @@ func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
 }
 
 func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*pki.Enrollment, func(), error) {
+	if f.maxObjectSize < 0 {
+		return nil, nil, clierr.Usage("--max-object-size must not be negative")
+	}
 	pinFn, cleanupPIN := a.pinSource()
 	e := &pki.Enrollment{MaxObjectSize: f.maxObjectSize, PIN: pinFn}
 	cleanup := func() {
@@ -127,7 +127,7 @@ func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*
 	format, err := pki.FacialFormatString(f.facialFormat)
 	if err != nil {
 		cleanup()
-		return nil, nil, fmt.Errorf("--facial-format: %w", err)
+		return nil, nil, clierr.Usage("--facial-format: %v", err)
 	}
 	e.FacialFormat = format
 	hasCardholder := cmd.Flags().Changed("cardholder")
@@ -135,7 +135,7 @@ func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*
 	switch {
 	case hasCardholder == hasResume:
 		cleanup()
-		return nil, nil, errors.New("either --cardholder, for a new card, or --resume, for a card whose enrollment stopped")
+		return nil, nil, clierr.Usage("either --cardholder, for a new card, or --resume, for a card whose enrollment stopped")
 	case hasCardholder:
 		b, err := os.ReadFile(f.cardholder)
 		if err != nil {
@@ -158,7 +158,7 @@ func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*
 		id, err := uuid.Parse(f.resume)
 		if err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("--resume: %w", err)
+			return nil, nil, clierr.Usage("--resume: %v", err)
 		}
 		j, err := p.Journal(id.String())
 		if err != nil {
@@ -182,7 +182,7 @@ func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*
 	switch {
 	case cmd.Flags().Changed("fingerprints") && f.testFingerprints:
 		cleanup()
-		return nil, nil, errors.New("--fingerprints or --test-fingerprints, not both")
+		return nil, nil, clierr.Usage("--fingerprints or --test-fingerprints, not both")
 	case cmd.Flags().Changed("fingerprints"):
 		b, err := os.ReadFile(f.fingerprints)
 		if err != nil {
@@ -206,24 +206,34 @@ func (a *App) buildEnrollment(cmd *cobra.Command, p *pki.PKI, f *enrollFlags) (*
 	defer clear(key)
 	if e.AdministrationKey, err = hex.DecodeString(strings.TrimSpace(string(key))); err != nil {
 		cleanup()
-		return nil, nil, errors.New("the Administration Key is not hex")
+		return nil, nil, clierr.Usage("the Administration Key is not hex")
 	}
 	if f.adminAlgorithm != "" {
 		alg, ok := administrationAlgorithms[f.adminAlgorithm]
 		if !ok {
 			cleanup()
-			return nil, nil, fmt.Errorf("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", f.adminAlgorithm)
+			return nil, nil, clierr.Usage("--admin-algorithm %q: not 3des, aes128, aes192 or aes256", f.adminAlgorithm)
 		}
 		e.AdministrationAlgorithm = alg
 	}
 	return e, cleanup, nil
 }
 
+func shellQuote(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t\r\n'\"\\$`|&;<>()[]*?~#!") {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
+}
+
 func resumeFlags(cmd *cobra.Command) string {
 	var b strings.Builder
 	for _, name := range []string{"facial-image", "facial-format", "fingerprints", "max-object-size", "reader", "admin-algorithm"} {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
-			fmt.Fprintf(&b, " --%s %s", name, fl.Value.String())
+			b.WriteString(" --")
+			b.WriteString(name)
+			b.WriteByte(' ')
+			b.WriteString(shellQuote(fl.Value.String()))
 		}
 	}
 	if fl := cmd.Flags().Lookup("test-fingerprints"); fl != nil && fl.Changed && fl.Value.String() == "true" {
@@ -232,60 +242,38 @@ func resumeFlags(cmd *cobra.Command) string {
 	return b.String()
 }
 
-func pickReader(ctx context.Context, name string) (pcsc.Reader, error) {
-	readers, err := pcsc.ReadersContext(ctx)
-	if errors.Is(err, pcsc.ErrNoReadersAvailable) {
-		return "", errors.New("no reader is attached")
-	}
-	if err != nil {
-		return "", err
-	}
-	if name != "" {
-		readers = slices.DeleteFunc(readers, func(r pcsc.Reader) bool { return !strings.Contains(string(r), name) })
-	}
-	switch len(readers) {
-	case 0:
-		return "", fmt.Errorf("no reader's name holds %q", name)
-	case 1:
-		return readers[0], nil
-	}
-	names := make([]string, len(readers))
-	for i, r := range readers {
-		names[i] = string(r)
-	}
-	return "", fmt.Errorf("%d readers: name one with --reader: %s", len(readers), strings.Join(names, "; "))
-}
-
 func report(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolled) {
 	if out == nil || out.Journal == nil {
 		return
 	}
 	h := out.Journal.Cardholder
-	_, _ = fmt.Fprintf(w, "Card in %s, for %s:\n", reader, h.Name)
-	line := func(label, value string) {
+	s := sheet.New(w)
+	s.Section("Card in " + string(reader) + ", for " + h.Name + ":")
+	row := func(label, value string) {
 		if value != "" {
-			_, _ = fmt.Fprintf(w, "  %-16s %s\n", label, value)
+			s.Row(label, value)
 		}
 	}
-	line("Email", h.Email)
-	line("UPN", h.UPN)
-	line("Card UUID", h.CardUUID.String())
-	line("Cardholder UUID", h.CardholderUUID.String())
-	line("FASC-N", h.FASCN.String())
-	line("Expires", h.Expiry.Format(time.DateOnly))
+	row("Email", h.Email)
+	row("UPN", h.UPN)
+	row("Card UUID", h.CardUUID.String())
+	row("Cardholder UUID", h.CardholderUUID.String())
+	row("FASC-N", h.FASCN.String())
+	row("Expires", h.Expiry.Format(time.DateOnly))
 	if pi := h.Printed; pi != nil {
-		line("Printed", strings.Join(slices.DeleteFunc([]string{
+		row("Printed", strings.Join(slices.DeleteFunc([]string{
 			pi.Name, pi.EmployeeAffiliation, pi.AgencyCardSerialNumber,
 			pi.IssuerIdentification, pi.OrganizationAffiliation1, pi.OrganizationAffiliation2,
-		}, func(s string) bool { return s == "" }), ", "))
+		}, func(v string) bool { return v == "" }), ", "))
 	}
 	for _, k := range slices.Sorted(maps.Keys(out.Journal.Certificates)) {
-		line(strings.ToUpper(k)+" certificate", "serial "+out.Journal.Certificates[k])
+		row(strings.ToUpper(k)+" certificate", "serial "+out.Journal.Certificates[k])
 	}
 	if f := out.FacialImage; f.Bytes > 0 {
-		_, _ = fmt.Fprintf(w, "  Facial image     %dx%d, %s quality %d, %d bytes\n", f.Width, f.Height, f.Format, f.Quality, f.Bytes)
+		s.Row("Facial image", fmt.Sprintf("%dx%d, %s quality %d, %d bytes", f.Width, f.Height, f.Format, f.Quality, f.Bytes))
 	}
-	_, _ = fmt.Fprintf(w, "  Steps done       %s\n", strings.Join(out.Journal.Done, ", "))
+	s.Row("Steps done", strings.Join(out.Journal.Done, ", "))
+	_ = s.Flush()
 	for _, warning := range out.Warnings {
 		_, _ = fmt.Fprintf(w, "Warning: %s.\n", warning)
 	}

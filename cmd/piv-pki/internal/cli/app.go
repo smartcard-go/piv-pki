@@ -12,45 +12,91 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/cobrax"
+	"github.com/smartcard-go/clikit/sheet"
+	"github.com/smartcard-go/clikit/termio"
+	"github.com/smartcard-go/pcsc"
+	"github.com/smartcard-go/piv"
 	"github.com/spf13/cobra"
 
 	pki "github.com/smartcard-go/piv-pki"
+	"github.com/smartcard-go/piv-pki/internal/pkcs8"
 )
 
-// App holds I/O streams and global flags for one CLI invocation.
+// App holds I/O streams, prompt hooks, and global flags for one CLI invocation.
 type App struct {
-	Out io.Writer
-	Err io.Writer
+	Out      io.Writer
+	Err      io.Writer
+	Prompter termio.Prompter
 
-	dir     string
-	jsonOut bool
+	ConfigFile string
+	ConfigUsed string
+	Dir        string
+	Reader     string
+	Listen     string
+	JSON       bool
+	Trace      bool
 }
 
 // Execute runs the piv-pki CLI and returns the process exit code.
 func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	app := &App{Out: stdout, Err: stderr}
-	cmd := app.NewRootCmd()
-	cmd.SetArgs(args)
-
-	if err := cmd.ExecuteContext(ctx); err != nil {
-		_, _ = fmt.Fprintln(stderr, "piv-pki:", err)
-		return 1
+	err := app.Execute(ctx, args)
+	if err == nil {
+		return clierr.ExitOK
 	}
-	return 0
+	code := clierr.ExitCode(err, pivPKIClassifier)
+	if code != clierr.ExitInterrupted && clierr.Reason(err) != "" {
+		_, _ = fmt.Fprintln(stderr, "piv-pki:", clierr.Reason(err))
+	}
+	return code
+}
+
+// Execute builds a fresh Cobra command tree for a and runs args.
+func (a *App) Execute(ctx context.Context, args []string) error {
+	err := cobrax.Execute(ctx, a.NewRootCmd(), args, a.Err)
+	if err != nil && clierr.ExitCode(err, pivPKIClassifier) == clierr.ExitError {
+		msg := err.Error()
+		if strings.HasPrefix(msg, "at least one of the flags in the group ") ||
+			strings.HasPrefix(msg, "if any flags in the group ") {
+			return clierr.Usage("%s", msg)
+		}
+	}
+	return err
+}
+
+func pivPKIClassifier(err error) (int, bool) {
+	switch {
+	case errors.Is(err, pcsc.ErrNoReadersAvailable), errors.Is(err, pcsc.ErrNoSmartcard):
+		return clierr.ExitNoCard, true
+	case errors.Is(err, piv.ErrVerificationFailed), errors.Is(err, piv.ErrBlocked),
+		errors.Is(err, piv.ErrSecurityNotSatisfied), errors.Is(err, pkcs8.ErrPassphrase):
+		return clierr.ExitAuth, true
+	case errors.Is(err, piv.ErrSignature), errors.Is(err, piv.ErrCardNotAuthenticated):
+		return clierr.ExitNotVerified, true
+	case errors.Is(err, pki.ErrRevoked):
+		return clierr.ExitRevoked, true
+	}
+	return 0, false
 }
 
 // NewRootCmd constructs the root Cobra command and its subcommands.
 func (a *App) NewRootCmd() *cobra.Command {
 	a.Out = cmp.Or(a.Out, io.Discard)
 	a.Err = cmp.Or(a.Err, io.Discard)
-	a.dir = cmp.Or(os.Getenv("PIV_PKI_DIR"), ".")
+	a.ConfigFile = ""
+	a.ConfigUsed = ""
+	a.Dir = "."
+	a.Reader = ""
+	a.Listen = ":8080"
+	a.JSON = false
+	a.Trace = false
 
 	root := &cobra.Command{
 		Use:           "piv-pki",
@@ -58,17 +104,31 @@ func (a *App) NewRootCmd() *cobra.Command {
 		Version:       version(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			switch cmd.Name() {
+			case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd, "completion", "help":
+				return nil
+			}
+			if p := cmd.Parent(); p != nil && p.Name() == "completion" {
+				return nil
+			}
+			return a.loadConfig(cmd)
 		},
 	}
 	root.SetOut(a.Out)
 	root.SetErr(a.Err)
 	root.SetVersionTemplate("piv-pki version {{.Version}}\n")
 
-	root.PersistentFlags().StringVarP(&a.dir, "dir", "C", a.dir, "the PKI's directory")
-	root.PersistentFlags().BoolVar(&a.jsonOut, "json", false, "write reports as JSON")
+	pf := root.PersistentFlags()
+	pf.StringVar(&a.ConfigFile, "config", "", "path to YAML, TOML, or JSON config file (default: ~/.config/piv-pki/config.*; env PIV_PKI_CONFIG)")
+	pf.StringVarP(&a.Dir, "dir", "C", ".", "the PKI's directory (env PIV_PKI_DIR)")
+	pf.StringVarP(&a.Reader, "reader", "r", "", "the reader whose card to use: its name, a part of it, or its number in piv-pki readers (env PIV_PKI_READER or PIV_READER)")
+	pf.BoolVar(&a.JSON, "json", false, "write reports as JSON")
+	pf.BoolVar(&a.Trace, "trace", false, "write each command sent to the card, and its answer, to standard error; secrets left out")
+
+	_ = root.MarkPersistentFlagFilename("config", "yaml", "yml", "toml", "json")
+	_ = root.MarkPersistentFlagDirname("dir")
+	_ = root.RegisterFlagCompletionFunc("reader", cobrax.CompleteReaders(listReaders))
 
 	caCmd := &cobra.Command{
 		Use:   "ca",
@@ -85,7 +145,12 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.serveCmd(),
 		a.revokeCmd(),
 		a.crlCmd(),
+		a.readersCmd(),
+		a.configCmd(),
 	)
+
+	cobrax.AttachExamples(root, commandExamples)
+	cobrax.ApplyNoFileCompletions(root)
 	return root
 }
 
@@ -102,12 +167,19 @@ func version() string {
 // cached passphrases.
 func (a *App) open() (*pki.PKI, func(), error) {
 	pass, cleanup := a.passphrases(false)
-	p, err := pki.Open(a.dir, pass)
+	p, err := pki.Open(a.Dir, pass)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	return p, cleanup, nil
+}
+
+func (a *App) report(v any, text func(io.Writer) error) error {
+	if a.JSON {
+		return writeJSON(a.Out, v)
+	}
+	return text(a.Out)
 }
 
 func (a *App) initCmd() *cobra.Command {
@@ -135,25 +207,25 @@ func (a *App) initCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile, err := pki.ProfileString(profileName)
 			if err != nil {
-				return err
+				return clierr.Usage("--profile: %v", err)
 			}
 			c := pki.DefaultConfig(profile, org)
 			c.Country, c.BaseURL = country, baseURL
 			if profile == pki.ProfilePIV {
 				c.FASCN = pki.FASCNCodes{AgencyCode: agencyCode, SystemCode: systemCode}
 			} else if cmd.Flags().Changed("agency-code") || cmd.Flags().Changed("system-code") {
-				return errors.New("a PIV-I PKI's FASC-N agency and system codes are 9999: --agency-code and --system-code are for PIV")
+				return clierr.Usage("a PIV-I PKI's FASC-N agency and system codes are 9999: --agency-code and --system-code are for PIV")
 			}
 			if policyArc != "" {
 				if c.Policies, err = pki.PoliciesUnder(policyArc); err != nil {
-					return err
+					return clierr.Usage("--policy-arc: %v", err)
 				}
 			}
 			if c.Algorithms.CA, err = pki.AlgorithmString(caAlg); err != nil {
-				return err
+				return clierr.Usage("--algorithm: %v", err)
 			}
 			if c.Algorithms.Card, err = pki.AlgorithmString(cardAlg); err != nil {
-				return err
+				return clierr.Usage("--card-algorithm: %v", err)
 			}
 			names := pki.DefaultNames(time.Now())
 			if cmd.Flags().Changed("root") {
@@ -167,7 +239,7 @@ func (a *App) initCmd() *cobra.Command {
 			}
 			pass, cleanup := a.passphrases(true)
 			defer cleanup()
-			p, err := pki.Init(a.dir, &c, names, pass)
+			p, err := pki.Init(a.Dir, &c, names, pass)
 			if err != nil {
 				return err
 			}
@@ -195,6 +267,16 @@ func (a *App) initCmd() *cobra.Command {
 	cmd.Flags().StringVar(&rootName, "root", "", "the root CA's name")
 	cmd.Flags().StringVar(&issuingName, "issuing-ca", "", "the issuing CA's name")
 	cmd.Flags().StringVar(&contentSigning, "content-signing", "", "the content signing key's name")
+
+	_ = cmd.RegisterFlagCompletionFunc("profile", completeProfiles)
+	_ = cmd.RegisterFlagCompletionFunc("algorithm", completeAlgorithms)
+	_ = cmd.RegisterFlagCompletionFunc("card-algorithm", completeAlgorithms)
+	for _, name := range []string{
+		"organization", "country", "base-url", "agency-code", "system-code",
+		"policy-arc", "root", "issuing-ca", "content-signing",
+	} {
+		_ = cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions)
+	}
 	return cmd
 }
 
@@ -213,24 +295,24 @@ func (a *App) caListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.jsonOut {
-				type entry struct {
-					*pki.Authority
-					Subject  string    `json:"subject"`
-					NotAfter time.Time `json:"not_after"`
-				}
-				out := make([]entry, 0, len(as))
-				for _, auth := range as {
-					out = append(out, entry{auth, auth.Certificate.Subject.String(), auth.Certificate.NotAfter})
-				}
-				return writeJSON(a.Out, out)
+			type entry struct {
+				*pki.Authority
+
+				Subject  string    `json:"subject"`
+				NotAfter time.Time `json:"not_after"`
 			}
-			tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tROLE\tISSUER\tEXPIRES\tSUBJECT")
+			out := make([]entry, 0, len(as))
 			for _, auth := range as {
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", auth.Name, auth.Role, auth.Issuer, auth.Certificate.NotAfter.Format(time.DateOnly), auth.Certificate.Subject)
+				out = append(out, entry{auth, auth.Certificate.Subject.String(), auth.Certificate.NotAfter})
 			}
-			return tw.Flush()
+			return a.report(out, func(w io.Writer) error {
+				s := sheet.New(w)
+				s.Header("name", "role", "issuer", "expires", "subject")
+				for _, auth := range as {
+					s.Row(auth.Name, auth.Role.String(), auth.Issuer, auth.Certificate.NotAfter.Format(time.DateOnly), auth.Certificate.Subject.String())
+				}
+				return s.Flush()
+			})
 		},
 	}
 }
@@ -250,20 +332,19 @@ func (a *App) listCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.jsonOut {
-				return writeJSON(a.Out, rs)
-			}
-			tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "SERIAL\tKIND\tISSUER\tEXPIRES\tSTATUS\tSUBJECT")
-			for i := range rs {
-				r := &rs[i]
-				status := "valid"
-				if r.Revoked != nil {
-					status = "revoked: " + r.Revoked.Reason.String()
+			return a.report(rs, func(w io.Writer) error {
+				s := sheet.New(w)
+				s.Header("serial", "kind", "issuer", "expires", "status", "subject")
+				for i := range rs {
+					r := &rs[i]
+					status := "valid"
+					if r.Revoked != nil {
+						status = "revoked: " + r.Revoked.Reason.String()
+					}
+					s.Row(r.Serial, r.Kind, r.Issuer, r.NotAfter.Format(time.DateOnly), status, r.Subject)
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Serial, r.Kind, r.Issuer, r.NotAfter.Format(time.DateOnly), status, r.Subject)
-			}
-			return tw.Flush()
+				return s.Flush()
+			})
 		},
 	}
 }
@@ -281,11 +362,11 @@ func (a *App) revokeCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if (serial == "") == (cardUUID == "") {
-				return errors.New("specify either --serial or --card")
+				return clierr.Usage("specify either --serial or --card")
 			}
 			reason, err := pki.ReasonString(reasonName)
 			if err != nil {
-				return err
+				return clierr.Usage("--reason: %v", err)
 			}
 			p, cleanup, err := a.open()
 			if err != nil {
@@ -321,6 +402,9 @@ func (a *App) revokeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cardUUID, "card", "", "the card's Card UUID")
 	cmd.MarkFlagsMutuallyExclusive("serial", "card")
 	cmd.MarkFlagsOneRequired("serial", "card")
+	_ = cmd.RegisterFlagCompletionFunc("reason", completeReasons)
+	_ = cmd.RegisterFlagCompletionFunc("serial", a.completeRevocableSerials)
+	_ = cmd.RegisterFlagCompletionFunc("card", a.completeRevocableCards)
 	return cmd
 }
 
@@ -335,14 +419,14 @@ func (a *App) crlCmd() *cobra.Command {
 		Long:  "A CRL lasts --days, never past its CA's expiry: sign it again before then.",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
+			if days <= 0 {
+				return clierr.Usage("--days: a CRL lasts at least a day")
+			}
 			p, cleanup, err := a.open()
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-			if days <= 0 {
-				return errors.New("--days: a CRL lasts at least a day")
-			}
 			names := cas
 			if len(names) == 0 {
 				as, err := p.Authorities()
@@ -370,6 +454,8 @@ func (a *App) crlCmd() *cobra.Command {
 	}
 	cmd.Flags().StringSliceVar(&cas, "ca", nil, "only these CAs; every CA by default")
 	cmd.Flags().IntVar(&days, "days", int(pki.DefaultCRLValidity/(24*time.Hour)), "how many days the CRL lasts")
+	_ = cmd.RegisterFlagCompletionFunc("ca", a.completeCAs)
+	_ = cmd.RegisterFlagCompletionFunc("days", completeCRLDays)
 	return cmd
 }
 

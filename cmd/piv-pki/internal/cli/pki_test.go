@@ -27,8 +27,31 @@ func pivPKI(t *testing.T, args ...string) (string, int) {
 	return out.String(), code
 }
 
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	empty := t.TempDir()
+	t.Setenv("HOME", empty)
+	t.Setenv("XDG_CONFIG_HOME", empty)
+	for _, k := range []string{
+		"PIV_PKI_CONFIG", "PIV_PKI_DIR", "PIV_PKI_READER",
+		"PIV_PKI_LISTEN", "PIV_PKI_JSON", "PIV_PKI_TRACE",
+		"PIV_READER",
+	} {
+		unsetEnv(t, k)
+	}
+}
+
 func newTestPKI(t *testing.T) string {
 	t.Helper()
+	isolateConfig(t)
 	dir := t.TempDir()
 	t.Setenv("PIV_PKI_PASSPHRASE", "secret")
 	out, code := pivPKI(t, "--dir", dir, "init", "--organization", "Example Org", "--country", "SE",
