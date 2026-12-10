@@ -137,6 +137,24 @@ func (p *PKI) Handler() (http.Handler, error) {
 		}
 		prefix = strings.TrimSuffix(u.Path, "/") + "/"
 	}
+	const (
+		maxOCSPGet         = 8 << 10
+		maxOCSPConcurrency = 8
+	)
+	sem := make(chan struct{}, maxOCSPConcurrency)
+	acquire := func(w http.ResponseWriter, r *http.Request) (func(), bool) {
+		select {
+		case sem <- struct{}{}:
+			return func() { <-sem }, true
+		case <-r.Context().Done():
+			p.writeOCSP(w, ocsp.TryLaterErrorResponse)
+			return nil, false
+		case <-time.After(2 * time.Second):
+			p.writeOCSP(w, ocsp.TryLaterErrorResponse)
+			return nil, false
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+prefix+"ocsp", func(w http.ResponseWriter, r *http.Request) {
 		der, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -144,14 +162,29 @@ func (p *PKI) Handler() (http.Handler, error) {
 			http.Error(w, "the request", http.StatusBadRequest)
 			return
 		}
+		release, ok := acquire(w, r)
+		if !ok {
+			return
+		}
+		defer release()
 		p.answerOCSP(w, responders, der)
 	})
 	mux.HandleFunc("GET "+prefix+"ocsp/{request...}", func(w http.ResponseWriter, r *http.Request) {
-		der, err := base64.StdEncoding.DecodeString(r.PathValue("request"))
+		raw := r.PathValue("request")
+		if len(raw) > maxOCSPGet {
+			p.writeOCSP(w, ocsp.MalformedRequestErrorResponse)
+			return
+		}
+		der, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
 			p.writeOCSP(w, ocsp.MalformedRequestErrorResponse)
 			return
 		}
+		release, ok := acquire(w, r)
+		if !ok {
+			return
+		}
+		defer release()
 		p.answerOCSP(w, responders, der)
 	})
 	mux.HandleFunc("GET "+prefix+"{file}", func(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +233,7 @@ func (p *PKI) answerOCSP(w http.ResponseWriter, responders map[string]*responder
 		return
 	}
 	now := p.now().UTC()
-	if !now.Before(r.cert.NotAfter) {
+	if now.Before(r.cert.NotBefore) || !now.Before(r.cert.NotAfter) {
 		p.writeOCSP(w, ocsp.TryLaterErrorResponse)
 		return
 	}
@@ -216,7 +249,7 @@ func (p *PKI) answerOCSP(w http.ResponseWriter, responders map[string]*responder
 		Certificate:  r.cert,
 		IssuerHash:   req.HashAlgorithm,
 	}
-	if req.SerialNumber != nil && req.SerialNumber.Sign() > 0 {
+	if req.SerialNumber != nil && req.SerialNumber.Sign() > 0 && req.SerialNumber.BitLen() <= 160 {
 		switch rec, err := p.Record(serialHex(req.SerialNumber)); {
 		case err != nil && !errors.Is(err, ErrNotIssued):
 			p.writeOCSP(w, ocsp.InternalErrorErrorResponse)

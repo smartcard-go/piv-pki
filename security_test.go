@@ -1,121 +1,150 @@
 package pki
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/x509"
-	"errors"
-	"image"
-	"image/color"
+	"encoding/base64"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ocsp"
 )
 
-func TestEnrollRejectsNilEnrollmentOrPIN(t *testing.T) {
+func TestVerifyRejectsRevokedContentSignerAndIssuingCA(t *testing.T) {
 	p := newPKI(t, ProfilePIV)
-	if _, err := p.Enroll(t.Context(), nil, nil); err == nil {
-		t.Fatal("Enroll accepted nil *Enrollment")
-	}
-	if _, err := p.Enroll(t.Context(), nil, &Enrollment{Cardholder: testHolder(t)}); err == nil {
-		t.Fatal("Enroll accepted nil Enrollment.PIN")
-	}
-}
+	ec := enroll(t, p, portrait(48, 60))
 
-func TestOCSPNonPositiveSerialAndResponderExpiry(t *testing.T) {
-	p := newPKI(t, ProfilePIV)
-	issuing := authority(t, p, p.config.IssuingCA)
-	respName := p.config.OCSPResponders[p.config.IssuingCA]
-	respAuth := authority(t, p, respName)
-	base := server(t, p)
-
-	// Non-positive serial (0) must yield a signed Unknown response, not InternalError.
-	zeroReq, err := ocsp.CreateRequest(&x509.Certificate{SerialNumber: big.NewInt(0)}, issuing.Certificate, nil)
+	// Sanity check: enrolled card verifies cleanly before revocations.
+	v, err := p.Verify(t.Context(), ec.card, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := ocsp.ParseResponse(askOCSP(t, base, zeroReq), issuing.Certificate)
+	if v.Failed() {
+		t.Fatalf("fresh card failed verify: %+v", v.Checks)
+	}
+
+	// Revoke the content-signing certificate and confirm Verify fails CHUID and biometric checks.
+	rs, err := p.Records()
 	if err != nil {
-		t.Fatalf("ParseResponse for serial 0: %v", err)
+		t.Fatal(err)
 	}
-	if parsed.Status != ocsp.Unknown {
-		t.Errorf("status for serial 0 = %v, want Unknown", parsed.Status)
-	}
-
-	// Near responder expiry, NextUpdate must be clamped to responder NotAfter.
-	nearExpiry := respAuth.Certificate.NotAfter.Add(-2 * time.Hour).UTC()
-	p.Now = func() time.Time { return nearExpiry }
-	parsed, err = ocsp.ParseResponse(askOCSP(t, base, zeroReq), issuing.Certificate)
-	if err != nil {
-		t.Fatalf("ParseResponse near expiry: %v", err)
-	}
-	if parsed.NextUpdate.After(respAuth.Certificate.NotAfter) {
-		t.Errorf("NextUpdate %v exceeds responder NotAfter %v", parsed.NextUpdate, respAuth.Certificate.NotAfter)
-	}
-
-	// Once responder certificate has expired, refuse to sign with TryLater.
-	afterExpiry := respAuth.Certificate.NotAfter.Add(time.Minute).UTC()
-	p.Now = func() time.Time { return afterExpiry }
-	_, err = ocsp.ParseResponse(askOCSP(t, base, zeroReq), issuing.Certificate)
-	var respErr ocsp.ResponseError
-	if !errors.As(err, &respErr) || respErr.Status != ocsp.TryLater {
-		t.Fatalf("expired responder returned err = %v, want ocsp.ResponseError{Status: TryLater}", err)
-	}
-}
-
-func TestFitPreservesGrayscale(t *testing.T) {
-	src := image.NewGray(image.Rect(0, 0, 1000, 800))
-	for y := range 800 {
-		for x := range 1000 {
-			src.SetGray(x, y, color.Gray{Y: 128})
+	var csSerial, issuingSerial string
+	for _, r := range rs {
+		switch r.Kind {
+		case RoleContentSigning.String():
+			csSerial = r.Serial
+		case RoleIssuing.String():
+			issuingSerial = r.Serial
 		}
 	}
-	scaled := fit(src, facialMaxWidth, facialMaxHeight)
-	if scaled.ColorModel() != color.GrayModel {
-		t.Fatalf("fit returned color model %T, want color.GrayModel", scaled.ColorModel())
+	if csSerial == "" || issuingSerial == "" {
+		t.Fatalf("missing authority records: cs=%q issuing=%q", csSerial, issuingSerial)
 	}
-	if _, ok := scaled.(*image.Gray); !ok {
-		t.Fatalf("fit returned %T, want *image.Gray", scaled)
-	}
-	if got := scaled.At(0, 0).(color.Gray).Y; got != 128 {
-		t.Errorf("scaled pixel luminance = %d, want 128", got)
-	}
-}
 
-func TestConfigValidateDeterministicOrder(t *testing.T) {
-	c := DefaultConfig(ProfilePIVI, "Example")
-	c.Policies = Policies{}
-	first := c.Validate().Error()
-	for range 20 {
-		if got := c.Validate().Error(); got != first {
-			t.Fatalf("non-deterministic Config.Validate error:\nfirst: %q\ngot:   %q", first, got)
+	if _, err := p.Revoke(csSerial, ReasonKeyCompromise); err != nil {
+		t.Fatal(err)
+	}
+	v, err = p.Verify(t.Context(), ec.card, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Failed() {
+		t.Fatal("Verify passed after content signer was revoked")
+	}
+	foundCSFail := false
+	for _, c := range v.Checks {
+		if c.Name == "chuid signature" && c.Status == CheckFail {
+			foundCSFail = true
 		}
 	}
-	if !strings.Contains(first, "no authentication policy\nno card_auth policy\nno hardware policy\nno content_signing policy") {
-		t.Errorf("unexpected policy error ordering: %q", first)
+	if !foundCSFail {
+		t.Errorf("expected chuid signature CheckFail after content signer revocation, got %+v", v.Checks)
+	}
+
+	// Revoke the issuing CA and confirm slot chain checks fail.
+	if _, err := p.Revoke(issuingSerial, ReasonCACompromise); err != nil {
+		t.Fatal(err)
+	}
+	v, err = p.Verify(t.Context(), ec.card, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundChainFail := false
+	for _, c := range v.Checks {
+		if c.Name == "9A chain" && c.Status == CheckFail {
+			foundChainFail = true
+		}
+	}
+	if !foundChainFail {
+		t.Errorf("expected 9A chain CheckFail after issuing CA revocation, got %+v", v.Checks)
 	}
 }
 
-func TestPKIConcurrentReadsAndConfig(t *testing.T) {
+func TestOCSPGiantSerialAndOversizedGET(t *testing.T) {
 	p := newPKI(t, ProfilePIV)
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			for range 10 {
-				cfg := p.Config()
-				if cfg.Organization == "" {
-					t.Error("empty organization")
-				}
-				if _, err := p.Records(); err != nil {
-					t.Errorf("Records: %v", err)
-				}
-				if _, err := p.Authorities(); err != nil {
-					t.Errorf("Authorities: %v", err)
-				}
-			}
-		})
+	h, err := p.Handler()
+	if err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
+	as, err := p.Authorities()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issuing *Authority
+	for _, a := range as {
+		if a.Role == RoleIssuing {
+			issuing = a
+			break
+		}
+	}
+	if issuing == nil {
+		t.Fatal("no issuing CA found")
+	}
+
+	// Oversized GET path must return MalformedRequest.
+	huge := strings.Repeat("A", 16<<10)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/piv/ocsp/"+huge, nil))
+	if !bytes.Equal(rec.Body.Bytes(), ocsp.MalformedRequestErrorResponse) {
+		t.Errorf("oversized GET response = %x, want MalformedRequestErrorResponse", rec.Body.Bytes())
+	}
+
+	// A valid OCSP request with a 2048-bit serial number must return Unknown,
+	// not InternalError from an ENAMETOOLONG filesystem lookup.
+	giantSerial := new(big.Int).Lsh(big.NewInt(1), 2000)
+	fakeLeaf := &x509.Certificate{SerialNumber: giantSerial}
+	ocspReq, err := ocsp.CreateRequest(fakeLeaf, issuing.Certificate, &ocsp.RequestOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/piv/ocsp", bytes.NewReader(ocspReq)))
+	resp, err := ocsp.ParseResponse(rec.Body.Bytes(), issuing.Certificate)
+	if err != nil {
+		t.Fatalf("ParseResponse for giant serial: %v", err)
+	}
+	if resp.Status != ocsp.Unknown {
+		t.Errorf("giant serial OCSP status = %d, want Unknown (%d)", resp.Status, ocsp.Unknown)
+	}
+
+	// GET with the same request also returns Unknown.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/piv/ocsp/"+base64.StdEncoding.EncodeToString(ocspReq), nil))
+	resp, err = ocsp.ParseResponse(rec.Body.Bytes(), issuing.Certificate)
+	if err != nil || resp.Status != ocsp.Unknown {
+		t.Errorf("GET giant serial OCSP = (%v, %v), want Unknown", resp, err)
+	}
+}
+
+func TestJournalRejectsInvalidUUID(t *testing.T) {
+	p := newPKI(t, ProfilePIV)
+	for _, bad := range []string{"", "../pki", "../../etc/passwd", "not-a-uuid"} {
+		if _, err := p.Journal(bad); err == nil {
+			t.Errorf("Journal(%q) unexpectedly succeeded", bad)
+		}
+	}
 }

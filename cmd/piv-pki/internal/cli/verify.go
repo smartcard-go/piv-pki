@@ -42,7 +42,7 @@ func (a *App) verifyCmd() *cobra.Command {
 				pin, cleanupPIN = a.pinSource()
 				defer cleanupPIN()
 			}
-			conn, err := reader.Connect(ctx, pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the check
+			conn, err := reader.Connect(ctx, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the check
 			if err != nil {
 				return fmt.Errorf("%s: %w", reader, err)
 			}

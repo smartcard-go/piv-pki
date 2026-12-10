@@ -90,7 +90,7 @@ func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
 	if err != nil {
 		return err
 	}
-	conn, err := reader.Connect(ctx, pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the enrollment
+	conn, err := reader.Connect(ctx, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset)) // the PIN verified ends with the enrollment
 	if err != nil {
 		return fmt.Errorf("%s: %w", reader, err)
 	}

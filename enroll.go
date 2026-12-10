@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"uuid"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -179,9 +180,13 @@ func (p *PKI) Enroll(ctx context.Context, card *piv.Card, e *Enrollment) (*Enrol
 // Journal is the journal of the enrollment of the card whose Card UUID is
 // cardUUID.
 func (p *PKI) Journal(cardUUID string) (*Journal, error) {
+	id, err := uuid.Parse(cardUUID)
+	if err != nil {
+		return nil, fmt.Errorf("pki: invalid card UUID %q: %w", cardUUID, err)
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.journal(cardUUID)
+	return p.journal(id.String())
 }
 
 func (p *PKI) journal(cardUUID string) (*Journal, error) {
@@ -583,16 +588,19 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key) error {
 		if err != nil {
 			return err
 		}
+		defer clear(want)
 		got, err := key.ECDH(ctx, mine.PublicKey())
 		if err != nil {
 			return err
 		}
+		defer clear(got)
 		if subtle.ConstantTimeCompare(got, want) != 1 {
 			return errors.New("the card's shared secret is not the key's")
 		}
 		return nil
 	case *rsa.PublicKey:
 		challenge := make([]byte, 32)
+		defer clear(challenge)
 		_, _ = rand.Read(challenge)
 		ciphertext, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, challenge, nil)
 		if err != nil {
@@ -602,6 +610,7 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key) error {
 		if err != nil {
 			return err
 		}
+		defer clear(got)
 		if subtle.ConstantTimeCompare(got, challenge) != 1 {
 			return errors.New("the card decrypts the challenge to something else")
 		}

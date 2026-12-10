@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
@@ -70,6 +71,9 @@ func (p *PKI) Verify(ctx context.Context, card *piv.Card, pin func(piv.Reference
 	}
 	v.CardUUID = chuid.CardUUID.String()
 	signer, _, err := chuid.VerifySignature(opts)
+	if err == nil {
+		err = p.checkSignerStatus(signer, opts)
+	}
 	if err == nil {
 		v.addf("chuid signature", CheckPass, "signed by %s", signer.Subject.CommonName)
 	} else {
@@ -139,7 +143,10 @@ func (p *PKI) verifySlot(ctx context.Context, card *piv.Card, slot piv.Slot, chu
 		v.addf(name+" certificate", status, "%v", err)
 		return
 	}
-	_, err = cert.Verify(opts)
+	chains, err := cert.Verify(opts)
+	if err == nil {
+		err = p.checkChainRevocation(chains)
+	}
 	v.check(name+" chain", err, "chains to the PKI's root")
 
 	switch r, err := p.Record(serialHex(cert.SerialNumber)); {
@@ -149,6 +156,10 @@ func (p *PKI) verifySlot(ctx context.Context, card *piv.Card, slot piv.Slot, chu
 		v.addf(name+" status", CheckFail, "revoked on %s: %s", r.Revoked.Time.Format(time.DateOnly), r.Revoked.Reason)
 	case r.CardUUID != chuid.CardUUID.String():
 		v.addf(name+" issuance", CheckFail, "issued for card %s, not this one", r.CardUUID)
+	case r.Kind != slotKind(slot):
+		v.addf(name+" issuance", CheckFail, "issued for slot %s, not %s", r.Kind, slotKind(slot))
+	case !recordCertMatches(r, cert):
+		v.addf(name+" issuance", CheckFail, "certificate does not match issued record")
 	default:
 		v.addf(name+" status", CheckPass, "issued by %s, not revoked", r.Issuer)
 	}
@@ -161,6 +172,58 @@ func (p *PKI) verifySlot(ctx context.Context, card *piv.Card, slot piv.Slot, chu
 	if cert.NotAfter.After(chuid.Expiry.AddDate(0, 0, 1)) {
 		v.addf(name+" expiry", CheckFail, "expires on %s, after the card does", cert.NotAfter.Format(time.DateOnly))
 	}
+}
+
+// checkSignerStatus verifies that a content-signing certificate and every
+// intermediate CA in its chain are recorded by the PKI and not revoked.
+func (p *PKI) checkSignerStatus(signer *x509.Certificate, opts x509.VerifyOptions) error {
+	r, err := p.Record(serialHex(signer.SerialNumber))
+	if err != nil {
+		return fmt.Errorf("content signer %s: %w", signer.Subject.CommonName, err)
+	}
+	if r.Revoked != nil {
+		return fmt.Errorf("content signer %s revoked on %s: %s", signer.Subject.CommonName, r.Revoked.Time.Format(time.DateOnly), r.Revoked.Reason)
+	}
+	if !recordCertMatches(r, signer) {
+		return fmt.Errorf("content signer %s does not match issued record", signer.Subject.CommonName)
+	}
+	chains, err := signer.Verify(opts)
+	if err != nil {
+		return err
+	}
+	return p.checkChainRevocation(chains)
+}
+
+// checkChainRevocation checks that at least one verified chain has no revoked
+// intermediate CAs.
+func (p *PKI) checkChainRevocation(chains [][]*x509.Certificate) error {
+	var lastErr error
+	for _, chain := range chains {
+		var chainErr error
+		// Intermediate CAs sit strictly between leaf (0) and root (len-1).
+		for i := 1; i < len(chain)-1; i++ {
+			ca := chain[i]
+			r, err := p.Record(serialHex(ca.SerialNumber))
+			if err != nil {
+				chainErr = fmt.Errorf("issuing CA %s: %w", ca.Subject.CommonName, err)
+				break
+			}
+			if r.Revoked != nil {
+				chainErr = fmt.Errorf("issuing CA %s revoked on %s: %s", ca.Subject.CommonName, r.Revoked.Time.Format(time.DateOnly), r.Revoked.Reason)
+				break
+			}
+		}
+		if chainErr == nil {
+			return nil
+		}
+		lastErr = chainErr
+	}
+	return lastErr
+}
+
+func recordCertMatches(r Record, cert *x509.Certificate) bool {
+	blk, _ := pem.Decode([]byte(r.Certificate))
+	return blk != nil && bytes.Equal(blk.Bytes, cert.Raw)
 }
 
 // checkProfile is what is wrong with cert, the certificate in slot of the
@@ -246,12 +309,18 @@ func (p *PKI) verifyObjects(ctx context.Context, card *piv.Card, chuid *piv.CHUI
 	}
 	face, err := card.Get[piv.FacialImage](ctx)
 	if err == nil {
-		_, err = face.VerifySignature(*chuid, opts)
+		var signer *x509.Certificate
+		if signer, err = face.VerifySignature(*chuid, opts); err == nil {
+			err = p.checkSignerStatus(signer, opts)
+		}
 	}
 	v.check("facial image", err, "signed, and bound to the card")
 	fp, err := card.Get[piv.Fingerprints](ctx)
 	if err == nil {
-		_, err = fp.VerifySignature(*chuid, opts)
+		var signer *x509.Certificate
+		if signer, err = fp.VerifySignature(*chuid, opts); err == nil {
+			err = p.checkSignerStatus(signer, opts)
+		}
 	}
 	v.check("fingerprints", err, "signed, and bound to the card")
 	switch printed, err := card.Get[piv.PrintedInformation](ctx); {

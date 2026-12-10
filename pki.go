@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -331,7 +332,12 @@ func (p *PKI) signer(a *Authority) (crypto.Signer, error) {
 	if a.Key.File == "" {
 		return nil, fmt.Errorf("pki: authority %q has no key file", a.Name)
 	}
-	b, err := os.ReadFile(filepath.Join(p.dir, "ca", a.Name, filepath.Base(a.Key.File)))
+	f, err := os.OpenInRoot(filepath.Join(p.dir, "ca", a.Name), a.Key.File)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
 	}
