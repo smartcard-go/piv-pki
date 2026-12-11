@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"uuid"
 
 	"github.com/smartcard-go/iso7816"
 	"github.com/smartcard-go/iso7816/tlv"
@@ -137,12 +138,17 @@ type enrollment struct {
 // changes neither the PIN, the PUK, nor the Administration Key: those are the
 // card's owner's.
 func (p *PKI) Enroll(ctx context.Context, card *piv.Card, e *Enrollment) (*Enrolled, error) {
-	if e.Cardholder == nil {
+	if e == nil || e.Cardholder == nil {
 		return nil, errors.New("pki: no cardholder")
 	}
+	if e.PIN == nil {
+		return nil, errors.New("pki: no PIN source")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	en := &enrollment{p: p, card: card, e: e, now: p.now(), out: &Enrolled{Certificates: map[piv.Slot]*x509.Certificate{}}}
 	var err error
-	if en.j, err = p.Journal(e.Cardholder.CardUUID.String()); err == nil {
+	if en.j, err = p.journal(e.Cardholder.CardUUID.String()); err == nil {
 		if en.j.Finished {
 			return nil, fmt.Errorf("%w: %s", ErrEnrolled, e.Cardholder.CardUUID)
 		}
@@ -174,6 +180,16 @@ func (p *PKI) Enroll(ctx context.Context, card *piv.Card, e *Enrollment) (*Enrol
 // Journal is the journal of the enrollment of the card whose Card UUID is
 // cardUUID.
 func (p *PKI) Journal(cardUUID string) (*Journal, error) {
+	id, err := uuid.Parse(cardUUID)
+	if err != nil {
+		return nil, fmt.Errorf("pki: invalid card UUID %q: %w", cardUUID, err)
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.journal(id.String())
+}
+
+func (p *PKI) journal(cardUUID string) (*Journal, error) {
 	var j Journal
 	if err := readJSON(p.journalPath(cardUUID), &j); err != nil {
 		return nil, err
@@ -199,10 +215,10 @@ func (en *enrollment) save() error {
 // administrator, and, resuming, that the card is the one enrolled so far.
 func (en *enrollment) prepare(ctx context.Context) error {
 	var err error
-	if en.issuerKey, en.issuer, err = en.p.Signer(en.p.config.IssuingCA); err != nil {
+	if en.issuerKey, en.issuer, err = en.p.signerByName(en.p.config.IssuingCA); err != nil {
 		return err
 	}
-	if en.signerKey, en.signer, err = en.p.Signer(en.p.config.ContentSigning); err != nil {
+	if en.signerKey, en.signer, err = en.p.signerByName(en.p.config.ContentSigning); err != nil {
 		return err
 	}
 	en.hash = hashFor(en.signer.Certificate)
@@ -219,6 +235,9 @@ func (en *enrollment) prepare(ctx context.Context) error {
 	if err := authenticateAdministrator(ctx, en.card, en.e.AdministrationKey, en.e.AdministrationAlgorithm); err != nil {
 		return err
 	}
+	en.card.SetPINPrompt(func(_ context.Context, ref piv.Reference) ([]byte, error) {
+		return en.e.PIN(ref)
+	})
 	return en.sameCard(ctx)
 }
 
@@ -291,9 +310,9 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 		return err
 	}
 	if slot == piv.SlotKeyManagement {
-		err = proveKeyEstablishment(ctx, key, en.e.PIN)
+		err = proveKeyEstablishment(ctx, key)
 	} else {
-		err = proveSigning(ctx, key, en.e.PIN)
+		err = proveSigning(ctx, key)
 	}
 	if err != nil {
 		return fmt.Errorf("the card does not prove it holds the key it generated: %w", err)
@@ -307,7 +326,7 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 		return err
 	}
 	if err := en.card.PutCertificate(ctx, slot, cert); err != nil {
-		if _, rerr := en.p.Revoke(serialHex(cert.SerialNumber), ReasonSuperseded); rerr != nil {
+		if _, rerr := en.p.revoke(serialHex(cert.SerialNumber), ReasonSuperseded); rerr != nil {
 			err = errors.Join(err, rerr)
 		}
 		return err
@@ -320,7 +339,7 @@ func (en *enrollment) enrollSlot(ctx context.Context, slot piv.Slot) error {
 // revokeStray revokes the certificates of the card's slot that the journal
 // does not have written: issued by a run that stopped before it wrote them.
 func (en *enrollment) revokeStray(slot piv.Slot) error {
-	rs, err := en.p.Records()
+	rs, err := en.p.records()
 	if err != nil {
 		return err
 	}
@@ -328,7 +347,7 @@ func (en *enrollment) revokeStray(slot piv.Slot) error {
 	for i := range rs {
 		r := &rs[i]
 		if r.CardUUID == card && r.Kind == kind && r.Revoked == nil && r.Serial != en.j.Certificates[kind] {
-			if _, err := en.p.Revoke(r.Serial, ReasonSuperseded); err != nil {
+			if _, err := en.p.revoke(r.Serial, ReasonSuperseded); err != nil {
 				return err
 			}
 		}
@@ -431,6 +450,9 @@ var stepObjects = map[string]tlv.Tag{
 // as the card holds it: read back, so that objects written in an earlier run
 // are covered as they are. The PIN is verified, for those it guards.
 func (en *enrollment) writeSecurityObject(ctx context.Context) error {
+	if en.e.PIN == nil {
+		return errors.New("pki: no PIN source")
+	}
 	ref, err := en.card.PrimaryPIN(ctx)
 	if err != nil {
 		return err
@@ -439,7 +461,7 @@ func (en *enrollment) writeSecurityObject(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = en.card.Verify(ctx, ref, pin)
+	err = en.card.VerifyPIN(ctx, ref, pin)
 	clear(pin)
 	if err != nil {
 		return fmt.Errorf("the PIN, to read back the objects it guards: %w", err)
@@ -528,9 +550,9 @@ func authenticateAdministrator(ctx context.Context, card *piv.Card, key []byte, 
 
 // proveSigning has the card sign a certificate request with key: proof that
 // the card holds the key it said it generated.
-func proveSigning(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]byte, error)) error {
+func proveSigning(ctx context.Context, key *piv.Key) error {
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "proof of possession"}},
-		key.Signer(ctx, piv.WithPIN(pin)))
+		key.Signer(ctx))
 	if err != nil {
 		return err
 	}
@@ -551,7 +573,7 @@ func proveSigning(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]
 // forbids to sign: for an elliptic-curve key, ECDH with a key made for it,
 // whose shared secret the PKI computes too; for RSA, a random challenge
 // decrypted.
-func proveKeyEstablishment(ctx context.Context, key *piv.Key, pin func(piv.Reference) ([]byte, error)) error {
+func proveKeyEstablishment(ctx context.Context, key *piv.Key) error {
 	switch pub := key.Public().(type) {
 	case *ecdsa.PublicKey:
 		cardKey, err := pub.ECDH()
@@ -566,25 +588,29 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key, pin func(piv.Refer
 		if err != nil {
 			return err
 		}
-		got, err := key.ECDH(ctx, mine.PublicKey(), piv.WithPIN(pin))
+		defer clear(want)
+		got, err := key.ECDH(ctx, mine.PublicKey())
 		if err != nil {
 			return err
 		}
+		defer clear(got)
 		if subtle.ConstantTimeCompare(got, want) != 1 {
 			return errors.New("the card's shared secret is not the key's")
 		}
 		return nil
 	case *rsa.PublicKey:
 		challenge := make([]byte, 32)
+		defer clear(challenge)
 		_, _ = rand.Read(challenge)
 		ciphertext, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, challenge, nil)
 		if err != nil {
 			return err
 		}
-		got, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256}, piv.WithPIN(pin))
+		got, err := key.Decrypt(ctx, ciphertext, &rsa.OAEPOptions{Hash: crypto.SHA256})
 		if err != nil {
 			return err
 		}
+		defer clear(got)
 		if subtle.ConstantTimeCompare(got, challenge) != 1 {
 			return errors.New("the card decrypts the challenge to something else")
 		}

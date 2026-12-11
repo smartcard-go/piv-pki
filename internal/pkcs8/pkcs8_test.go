@@ -1,9 +1,13 @@
 package pkcs8
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"os"
 	"os/exec"
@@ -72,5 +76,72 @@ func TestOpenSSL(t *testing.T) {
 	}
 	if !key.Equal(got) {
 		t.Error("OpenSSL's key is not the key")
+	}
+}
+
+func TestUnpadEdgeCases(t *testing.T) {
+	// Valid padding of every length 1..16.
+	for padLen := 1; padLen <= 16; padLen++ {
+		msg := bytes.Repeat([]byte{'A'}, 16-padLen)
+		padded := pad(msg, 16)
+		got, ok := unpad(padded, 16)
+		if !ok || !bytes.Equal(got, msg) {
+			t.Fatalf("padLen=%d: unpad = (%q, %v), want (%q, true)", padLen, got, ok, msg)
+		}
+	}
+	// Invalid padding values and corrupted padding bytes.
+	for _, bad := range [][]byte{
+		nil,
+		{1, 2, 3},                                       // not block multiple
+		append(bytes.Repeat([]byte{'A'}, 15), 0),        // 0 padding
+		append(bytes.Repeat([]byte{'A'}, 15), 17),       // > block size
+		append(bytes.Repeat([]byte{'A'}, 14), 0x01, 02), // mismatched pad byte
+	} {
+		if _, ok := unpad(bad, 16); ok {
+			t.Errorf("unpad(%x) unexpectedly succeeded", bad)
+		}
+	}
+}
+
+func TestDecryptRejectsWeakSaltAndTrailingASN1(t *testing.T) {
+	shortSaltKDF, err := asn1.Marshal(pbkdf2Params{
+		Salt:           []byte{1, 2, 3, 4}, // < 8 bytes
+		IterationCount: 1000,
+		PRF:            pkix.AlgorithmIdentifier{Algorithm: oidHMACSHA256, Parameters: asn1.NullRawValue},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ivDER, _ := asn1.Marshal(make([]byte, 16))
+	params, _ := asn1.Marshal(pbes2Params{
+		KeyDerivationFunc: pkix.AlgorithmIdentifier{Algorithm: oidPBKDF2, Parameters: asn1.RawValue{FullBytes: shortSaltKDF}},
+		EncryptionScheme:  pkix.AlgorithmIdentifier{Algorithm: oidAES256CBC, Parameters: asn1.RawValue{FullBytes: ivDER}},
+	})
+	info, _ := asn1.Marshal(encryptedPrivateKeyInfo{
+		Algorithm:     pkix.AlgorithmIdentifier{Algorithm: oidPBES2, Parameters: asn1.RawValue{FullBytes: params}},
+		EncryptedData: make([]byte, 16),
+	})
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: PEMType, Bytes: info})
+	if _, err := Decrypt(pemBytes, []byte("secret")); err == nil {
+		t.Fatal("Decrypt accepted PBKDF2 salt shorter than 8 bytes")
+	}
+
+	// Trailing bytes inside PBES2 parameters must be rejected.
+	goodSaltKDF, _ := asn1.Marshal(pbkdf2Params{
+		Salt:           make([]byte, 16),
+		IterationCount: 1000,
+		PRF:            pkix.AlgorithmIdentifier{Algorithm: oidHMACSHA256, Parameters: asn1.NullRawValue},
+	})
+	paramsWithJunk, _ := asn1.Marshal(pbes2Params{
+		KeyDerivationFunc: pkix.AlgorithmIdentifier{Algorithm: oidPBKDF2, Parameters: asn1.RawValue{FullBytes: append(goodSaltKDF, 0x05, 0x00)}},
+		EncryptionScheme:  pkix.AlgorithmIdentifier{Algorithm: oidAES256CBC, Parameters: asn1.RawValue{FullBytes: ivDER}},
+	})
+	info2, _ := asn1.Marshal(encryptedPrivateKeyInfo{
+		Algorithm:     pkix.AlgorithmIdentifier{Algorithm: oidPBES2, Parameters: asn1.RawValue{FullBytes: paramsWithJunk}},
+		EncryptedData: make([]byte, 16),
+	})
+	pemBytes2 := pem.EncodeToMemory(&pem.Block{Type: PEMType, Bytes: info2})
+	if _, err := Decrypt(pemBytes2, []byte("secret")); err == nil {
+		t.Fatal("Decrypt accepted trailing bytes in PBKDF2 parameters")
 	}
 }

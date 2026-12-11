@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/hex"
@@ -18,7 +18,6 @@ import (
 	"github.com/smartcard-go/piv/pivtest"
 )
 
-// photo writes a photograph of w by h pixels as PNG, and is its path.
 func photo(t *testing.T, w, h int) string {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -88,7 +87,6 @@ func TestEnroll(t *testing.T) {
 	}
 }
 
-// A photograph in JPEG 2000 goes on the card as JPEG 2000, or as JPEG.
 func TestEnrollJPEG2000Photo(t *testing.T) {
 	dir := newTestPKI(t)
 	svc := pcsctest.Use(t)
@@ -114,8 +112,6 @@ func TestEnrollJPEG2000Photo(t *testing.T) {
 	}
 }
 
-// jpeg2000Photo writes a photograph of w by h pixels as JPEG 2000, and is its
-// path.
 func jpeg2000Photo(t *testing.T, w, h int) string {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -136,7 +132,6 @@ func jpeg2000Photo(t *testing.T, w, h int) string {
 	return path
 }
 
-// An enrollment that stops says what it did, and how to resume it.
 func TestEnrollStops(t *testing.T) {
 	dir := newTestPKI(t)
 	svc := pcsctest.Use(t)
@@ -159,7 +154,6 @@ func TestEnrollStops(t *testing.T) {
 	}
 }
 
-// A card enrolled verifies, with the PIN or without; one revoked fails.
 func TestVerify(t *testing.T) {
 	dir := newTestPKI(t)
 	svc := pcsctest.Use(t)

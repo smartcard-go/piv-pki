@@ -36,7 +36,9 @@ func issuedName(name string) string { return name + "-issued.p7c" }
 // PublishCertificates writes each CA's bundles to publish/: the certificates
 // issued to it, and those it issued to CAs.
 func (p *PKI) PublishCertificates() error {
-	as, err := p.Authorities()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	as, err := p.authorities()
 	if err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func (p *PKI) PublishCertificates() error {
 // caCertificates are every CA certificate the PKI issued, the root's
 // included, and the name of the authority that issued each.
 func (p *PKI) caCertificates() ([]*x509.Certificate, map[*x509.Certificate]string, error) {
-	rs, err := p.Records()
+	rs, err := p.records()
 	if err != nil {
 		return nil, nil, err
 	}

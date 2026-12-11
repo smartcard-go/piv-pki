@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -78,12 +79,12 @@ func (c *Config) NewCardholder(f *CardholderFile, now time.Time) (*Cardholder, e
 		AgencyCode:       c.FASCN.AgencyCode,
 		SystemCode:       c.FASCN.SystemCode,
 		CredentialNumber: ff.CredentialNumber,
-		CredentialSeries: or(ff.CredentialSeries, "0"),
-		CredentialIssue:  or(ff.CredentialIssue, "1"),
-		PersonIdentifier: or(ff.PersonIdentifier, "0000000000"),
-		OrgCategory:      or(ff.OrgCategory, "0"),
-		OrgIdentifier:    or(ff.OrgIdentifier, "0000"),
-		Association:      or(ff.Association, "0"),
+		CredentialSeries: cmp.Or(ff.CredentialSeries, "0"),
+		CredentialIssue:  cmp.Or(ff.CredentialIssue, "1"),
+		PersonIdentifier: cmp.Or(ff.PersonIdentifier, "0000000000"),
+		OrgCategory:      cmp.Or(ff.OrgCategory, "0"),
+		OrgIdentifier:    cmp.Or(ff.OrgIdentifier, "0000"),
+		Association:      cmp.Or(ff.Association, "0"),
 	}
 	switch c.Profile {
 	case ProfilePIVI:
@@ -127,24 +128,17 @@ func (c *Config) NewCardholder(f *CardholderFile, now time.Time) (*Cardholder, e
 	}
 	h.Printed = &piv.PrintedInformation{
 		Name:                     h.Name,
-		EmployeeAffiliation:      or(p.EmployeeAffiliation, affiliations[h.FASCN.Association]),
+		EmployeeAffiliation:      cmp.Or(p.EmployeeAffiliation, affiliations[h.FASCN.Association]),
 		Expiry:                   h.Expiry,
-		AgencyCardSerialNumber:   or(p.AgencyCardSerialNumber, serial),
-		IssuerIdentification:     or(p.IssuerIdentification, truncate(c.Organization, 15)),
-		OrganizationAffiliation1: or(p.OrganizationAffiliation1, truncate(c.Organization, 20)),
+		AgencyCardSerialNumber:   cmp.Or(p.AgencyCardSerialNumber, serial),
+		IssuerIdentification:     cmp.Or(p.IssuerIdentification, truncate(c.Organization, 15)),
+		OrganizationAffiliation1: cmp.Or(p.OrganizationAffiliation1, truncate(c.Organization, 20)),
 		OrganizationAffiliation2: p.OrganizationAffiliation2,
 	}
 	if _, err := h.Printed.MarshalBinary(); err != nil {
 		return nil, fmt.Errorf("pki: the Printed Information: %w", err)
 	}
 	return h, nil
-}
-
-func or(s, otherwise string) string {
-	if s != "" {
-		return s
-	}
-	return otherwise
 }
 
 // truncate is s cut to at most n bytes, at a character's boundary.

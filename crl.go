@@ -23,7 +23,9 @@ var oidIssuingDistributionPoint = asn1.ObjectIdentifier{2, 5, 29, 28}
 // that is revoked, valid for validFor but never past the CA's expiry. It is
 // written to publish/<name>.crl, and returned, DER.
 func (p *PKI) CRL(name string, validFor time.Duration) ([]byte, error) {
-	key, a, err := p.Signer(name)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key, a, err := p.signerByName(name)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +40,7 @@ func (p *PKI) crl(a *Authority, key crypto.Signer, validFor time.Duration) ([]by
 	if !now.Before(a.Certificate.NotAfter) {
 		return nil, fmt.Errorf("pki: %q expired on %s, and signs no more CRLs", a.Name, a.Certificate.NotAfter.Format(time.DateOnly))
 	}
-	rs, err := p.Records()
+	rs, err := p.records()
 	if err != nil {
 		return nil, err
 	}
