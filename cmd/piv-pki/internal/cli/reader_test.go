@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -32,17 +31,6 @@ func TestReadersCommand(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "no readers attached") {
 		t.Errorf("readers (empty) exits %d: %s", code, out)
 	}
-	out, code = pivPKI(t, "--json", "readers")
-	if code != 0 {
-		t.Fatalf("readers --json (empty) exits %d: %s", code, out)
-	}
-	var rows []ReaderJSON
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		t.Fatalf("unmarshal empty readers: %v\n%s", err, out)
-	}
-	if len(rows) != 0 {
-		t.Errorf("expected 0 readers, got %+v", rows)
-	}
 
 	// Empty reader + non-PIV card + generic PIV card.
 	svc.AddReader("Empty Slot", nil)
@@ -58,27 +46,6 @@ func TestReadersCommand(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("readers text missing %q:\n%s", want, out)
 		}
-	}
-
-	out, code = pivPKI(t, "--json", "readers")
-	if code != 0 {
-		t.Fatalf("readers json exits %d: %s", code, out)
-	}
-	rows = nil
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		t.Fatalf("unmarshal readers: %v\n%s", err, out)
-	}
-	if len(rows) != 3 {
-		t.Fatalf("expected 3 readers, got %+v", rows)
-	}
-	if rows[0].Status != "no card" || rows[0].PIV != "" {
-		t.Errorf("row 0 = %+v", rows[0])
-	}
-	if rows[1].Status != "no PIV application" || rows[1].PIV != "" {
-		t.Errorf("row 1 = %+v", rows[1])
-	}
-	if rows[2].PIV == "" || rows[2].Status != "" {
-		t.Errorf("row 2 = %+v", rows[2])
 	}
 }
 

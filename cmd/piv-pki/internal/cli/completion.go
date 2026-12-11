@@ -58,6 +58,40 @@ var (
 	)
 )
 
+func (a *App) registerCompletions(root *cobra.Command) {
+	cobrax.RegisterFlagCompletions(root, map[string]cobrax.CompletionFunc{
+		"config":          cobrax.CompleteFileExts("yaml", "yml", "toml", "json"),
+		"dir":             cobrax.CompleteDirs(),
+		"reader":          cobrax.CompleteReaders(listReaders),
+		"profile":         completeProfiles,
+		"algorithm":       completeAlgorithms,
+		"card-algorithm":  completeAlgorithms,
+		"organization":    cobra.NoFileCompletions,
+		"country":         cobra.NoFileCompletions,
+		"base-url":        cobra.NoFileCompletions,
+		"agency-code":     cobra.NoFileCompletions,
+		"system-code":     cobra.NoFileCompletions,
+		"policy-arc":      cobra.NoFileCompletions,
+		"root":            cobra.NoFileCompletions,
+		"issuing-ca":      cobra.NoFileCompletions,
+		"content-signing": cobra.NoFileCompletions,
+		"issuer":          a.completeIssuingCAs,
+		"cardholder":      cobrax.CompleteFileExts("json"),
+		"resume":          a.completeResumableEnrollments,
+		"facial-image":    cobrax.CompleteFileExts("jpg", "jpeg", "png", "jp2", "j2k"),
+		"facial-format":   completeFacialFormats,
+		"fingerprints":    cobrax.CompleteFileExts(),
+		"max-object-size": completeMaxObjectSizes,
+		"admin-algorithm": completeAdminAlgorithms,
+		"listen":          completeListenAddrs,
+		"reason":          completeReasons,
+		"serial":          a.completeRevocableSerials,
+		"card":            a.completeRevocableCards,
+		"ca":              a.completeCAs,
+		"days":            completeCRLDays,
+	})
+}
+
 // completionDir resolves the PKI directory during Cobra __complete invocations,
 // where PersistentPreRunE does not run.
 func (a *App) completionDir(cmd *cobra.Command) string {

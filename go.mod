@@ -3,7 +3,7 @@ module github.com/smartcard-go/piv-pki
 go 1.27
 
 require (
-	github.com/smartcard-go/clikit v0.0.0-20261210141921-bbad6896b755
+	github.com/smartcard-go/clikit v0.0.0-20261211094228-284ea82229ea
 	github.com/smartcard-go/cms v0.0.3-0.20261210092443-6888022e1340
 	github.com/smartcard-go/iso7816 v0.0.4-0.20261210092442-802049ceaf3f
 	github.com/smartcard-go/jpeg2000 v0.0.2-0.20261210092445-e4eb94a1c98f

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -42,7 +41,7 @@ func isolateConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", empty)
 	for _, k := range []string{
 		"PIV_PKI_CONFIG", "PIV_PKI_DIR", "PIV_PKI_READER",
-		"PIV_PKI_LISTEN", "PIV_PKI_JSON", "PIV_PKI_TRACE",
+		"PIV_PKI_LISTEN", "PIV_PKI_TRACE",
 		"PIV_READER",
 	} {
 		unsetEnv(t, k)
@@ -75,22 +74,26 @@ func TestInitListRevoke(t *testing.T) {
 		t.Errorf("ca list exits %d: %s", code, out)
 	}
 
-	out, code = pivPKI(t, "--dir", dir, "--json", "list")
+	out, code = pivPKI(t, "--dir", dir, "list")
 	if code != 0 {
 		t.Fatalf("list exits %d: %s", code, out)
 	}
-	var rs []pki.Record
-	if err := json.Unmarshal([]byte(out), &rs); err != nil {
-		t.Fatal(err)
-	}
-	var signer string
-	for i := range rs {
-		if rs[i].Kind == pki.RoleContentSigning.String() {
-			signer = rs[i].Serial
+	var (
+		rows   int
+		signer string
+	)
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == "SERIAL" || strings.HasPrefix(fields[0], "-") {
+			continue
+		}
+		rows++
+		if fields[1] == pki.RoleContentSigning.String() {
+			signer = fields[0]
 		}
 	}
-	if len(rs) != 4 || signer == "" { // the root, the issuing CA, content signing and OCSP
-		t.Fatalf("list: %+v", rs)
+	if rows != 4 || signer == "" { // the root, the issuing CA, content signing and OCSP
+		t.Fatalf("list (%d rows, signer=%q):\n%s", rows, signer, out)
 	}
 
 	out, code = pivPKI(t, "--dir", dir, "revoke", "--serial", signer, "--reason", "superseded")

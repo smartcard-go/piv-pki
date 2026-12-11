@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -22,17 +21,6 @@ var pivPKIForbiddenSecretKeys = slices.Concat(
 		"piv-admin-key",
 	},
 )
-
-// ResolvedConfigJSON is the non-secret configuration summary printed by
-// `piv-pki config show`.
-type ResolvedConfigJSON struct {
-	ConfigFile string `json:"config_file,omitempty"`
-	Dir        string `json:"dir"`
-	Reader     string `json:"reader,omitempty"`
-	Listen     string `json:"listen"`
-	JSON       bool   `json:"json"`
-	Trace      bool   `json:"trace"`
-}
 
 func (a *App) loadConfig(cmd *cobra.Command) error {
 	cfgFile := a.ConfigFile
@@ -56,7 +44,6 @@ func (a *App) loadConfig(cmd *cobra.Command) error {
 		a.Reader = os.Getenv("PIV_READER")
 	}
 	a.Listen = v.GetString("listen")
-	a.JSON = v.GetBool("json")
 	a.Trace = v.GetBool("trace")
 	return nil
 }
@@ -70,31 +57,20 @@ func (a *App) configCmd() *cobra.Command {
 		Use:   "show",
 		Short: "show active config file and resolved non-secret settings",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			out := ResolvedConfigJSON{
-				ConfigFile: a.ConfigUsed,
-				Dir:        a.Dir,
-				Reader:     a.Reader,
-				Listen:     a.Listen,
-				JSON:       a.JSON,
-				Trace:      a.Trace,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s := sheet.New(cmd.OutOrStdout())
+			cfgFile := a.ConfigUsed
+			if cfgFile == "" {
+				cfgFile = "(none)"
 			}
-			return a.report(&out, func(w io.Writer) error {
-				s := sheet.New(w)
-				cfgFile := out.ConfigFile
-				if cfgFile == "" {
-					cfgFile = "(none)"
-				}
-				s.Row("Config file", cfgFile)
-				s.Row("Dir", out.Dir)
-				if out.Reader != "" {
-					s.Row("Reader", out.Reader)
-				}
-				s.Row("Listen", out.Listen)
-				s.Row("JSON", strconv.FormatBool(out.JSON))
-				s.Row("Trace", strconv.FormatBool(out.Trace))
-				return s.Flush()
-			})
+			s.Row("Config file", cfgFile)
+			s.Row("Dir", a.Dir)
+			if a.Reader != "" {
+				s.Row("Reader", a.Reader)
+			}
+			s.Row("Listen", a.Listen)
+			s.Row("Trace", strconv.FormatBool(a.Trace))
+			return s.Flush()
 		},
 	})
 	return cmd

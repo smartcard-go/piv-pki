@@ -49,7 +49,7 @@ func (a *App) serveCmd() *cobra.Command {
 				_ = srv.Shutdown(shutdown)
 			})
 			defer stop()
-			_, _ = fmt.Fprintf(a.Err, "Serving %s at http://%s\n", p.Dir(), l.Addr())
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Serving %s at http://%s\n", p.Dir(), l.Addr())
 			if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
@@ -57,7 +57,6 @@ func (a *App) serveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&a.Listen, "listen", ":8080", "the address to listen on (env PIV_PKI_LISTEN)")
-	_ = cmd.RegisterFlagCompletionFunc("listen", completeListenAddrs)
 	return cmd
 }
 
@@ -69,7 +68,7 @@ func (a *App) ocspResponderCmd() *cobra.Command {
 		Long: "A responder's certificate lasts 90 days by default, as nothing checks it for revocation: " +
 			"issue a new one before then, and restart serve.",
 		Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, cleanup, err := a.open()
 			if err != nil {
 				return err
@@ -80,11 +79,10 @@ func (a *App) ocspResponderCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(a.Out, "OCSP responder %s answers for %s, until %s.\n", auth.Name, target, auth.Certificate.NotAfter.Format(time.DateOnly))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OCSP responder %s answers for %s, until %s.\n", auth.Name, target, auth.Certificate.NotAfter.Format(time.DateOnly))
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&issuer, "issuer", "", "the issuing CA's name; the current one by default")
-	_ = cmd.RegisterFlagCompletionFunc("issuer", a.completeIssuingCAs)
 	return cmd
 }

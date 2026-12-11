@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"io"
-
 	"github.com/smartcard-go/clikit/clierr"
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/pcsc"
@@ -48,15 +46,12 @@ func (a *App) verifyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			err = a.report(v, func(w io.Writer) error {
-				s := sheet.New(w)
-				s.Section("Card " + v.CardUUID + " in " + string(reader) + ":")
-				for _, c := range v.Checks {
-					s.Row(c.Status.String(), c.Name, c.Detail)
-				}
-				return s.Flush()
-			})
-			if err != nil {
+			s := sheet.New(cmd.OutOrStdout())
+			s.Section("Card " + v.CardUUID + " in " + string(reader) + ":")
+			for _, c := range v.Checks {
+				s.Row(c.Status.String(), c.Name, c.Detail)
+			}
+			if err := s.Flush(); err != nil {
 				return err
 			}
 			if v.Failed() {

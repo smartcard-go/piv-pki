@@ -69,14 +69,6 @@ func (a *App) enrollCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&f.testFingerprints, "test-fingerprints", false, "made-up fingerprint minutiae, which match no one: for test cards")
 	cmd.Flags().IntVar(&f.maxObjectSize, "max-object-size", 0, "the most bytes the card holds of one object: 3052 for a YubiKey")
 	cmd.Flags().StringVar(&f.adminAlgorithm, "admin-algorithm", "", "the Administration Key's algorithm: 3des, aes128, aes192, aes256; by default, the one its length says")
-
-	_ = cmd.MarkFlagFilename("cardholder", "json")
-	_ = cmd.RegisterFlagCompletionFunc("resume", a.completeResumableEnrollments)
-	_ = cmd.MarkFlagFilename("facial-image", "jpg", "jpeg", "png", "jp2", "j2k")
-	_ = cmd.RegisterFlagCompletionFunc("facial-format", completeFacialFormats)
-	_ = cmd.MarkFlagFilename("fingerprints")
-	_ = cmd.RegisterFlagCompletionFunc("max-object-size", completeMaxObjectSizes)
-	_ = cmd.RegisterFlagCompletionFunc("admin-algorithm", completeAdminAlgorithms)
 	return cmd
 }
 
@@ -103,7 +95,7 @@ func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
 		out, eerr = p.Enroll(ctx, card, e)
 		return eerr
 	})
-	report(a.Out, reader, e, out)
+	writeEnrollment(cmd.OutOrStdout(), reader, e, out)
 	if err != nil {
 		if out != nil && out.Journal != nil && !out.Journal.Finished {
 			return fmt.Errorf("%w\n\nThe enrollment stopped. Resume it on the same card with:\n  piv-pki enroll --resume %s%s",
@@ -242,7 +234,7 @@ func resumeFlags(cmd *cobra.Command) string {
 	return b.String()
 }
 
-func report(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolled) {
+func writeEnrollment(w io.Writer, reader pcsc.Reader, e *pki.Enrollment, out *pki.Enrolled) {
 	if out == nil || out.Journal == nil {
 		return
 	}

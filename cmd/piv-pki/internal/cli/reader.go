@@ -18,12 +18,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ReaderJSON describes a PC/SC reader and whether it holds a PIV card.
-type ReaderJSON struct {
-	Index  int    `json:"index"`
-	Reader string `json:"reader"`
-	PIV    string `json:"piv,omitempty"`
-	Status string `json:"status,omitempty"`
+type readerStatus struct {
+	Index  int
+	Reader string
+	PIV    string
+	Status string
 }
 
 func listReaders() ([]string, error) {
@@ -49,21 +48,19 @@ func (a *App) readersCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			readers, err := pcsc.ReadersContext(cmd.Context())
 			if errors.Is(err, pcsc.ErrNoReadersAvailable) || len(readers) == 0 {
-				return a.report([]ReaderJSON{}, func(w io.Writer) error {
-					_, err := fmt.Fprintln(w, "no readers attached")
-					return err
-				})
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "no readers attached")
+				return err
 			}
 			if err != nil {
 				return err
 			}
 			rows := a.readerStatuses(cmd.Context(), readers)
-			return a.report(rows, func(w io.Writer) error { return writeReaders(w, rows) })
+			return writeReaders(cmd.OutOrStdout(), rows)
 		},
 	}
 }
 
-func writeReaders(w io.Writer, rows []ReaderJSON) error {
+func writeReaders(w io.Writer, rows []readerStatus) error {
 	s := sheet.New(w)
 	s.Header("#", "reader", "card")
 	for _, r := range rows {
@@ -100,7 +97,7 @@ func (a *App) pickReader(ctx context.Context) (pcsc.Reader, error) {
 
 func (a *App) onlyPIVReader(ctx context.Context, readers []pcsc.Reader) (pcsc.Reader, error) {
 	rows := a.readerStatuses(ctx, readers)
-	var withPIV []ReaderJSON
+	var withPIV []readerStatus
 	for _, r := range rows {
 		if r.PIV != "" {
 			withPIV = append(withPIV, r)
@@ -118,8 +115,8 @@ func (a *App) onlyPIVReader(ctx context.Context, readers []pcsc.Reader) (pcsc.Re
 		len(withPIV), strings.ReplaceAll(strings.TrimSuffix(list.String(), "\n"), "\n", "\n  "))
 }
 
-func (a *App) readerStatuses(ctx context.Context, readers []pcsc.Reader) []ReaderJSON {
-	rows := make([]ReaderJSON, 0, len(readers))
+func (a *App) readerStatuses(ctx context.Context, readers []pcsc.Reader) []readerStatus {
+	rows := make([]readerStatus, 0, len(readers))
 	for i, r := range readers {
 		if a.Trace && a.Err != nil {
 			_, _ = fmt.Fprintf(a.Err, "# looking for a PIV application in %s\n", r)
@@ -129,7 +126,7 @@ func (a *App) readerStatuses(ctx context.Context, readers []pcsc.Reader) []Reade
 			app = card.Application()
 			return nil
 		})
-		row := ReaderJSON{Index: i, Reader: string(r), PIV: app.Version.String()}
+		row := readerStatus{Index: i, Reader: string(r), PIV: app.Version.String()}
 		if err != nil {
 			row.PIV, row.Status = "", explainReaderError(err)
 		}

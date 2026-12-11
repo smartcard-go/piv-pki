@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -13,8 +12,6 @@ import (
 	"github.com/smartcard-go/clikit/termio"
 	"github.com/smartcard-go/pcsc/pcsctest"
 	"github.com/smartcard-go/piv/pivtest"
-
-	pki "github.com/smartcard-go/piv-pki"
 )
 
 func TestExitCodes(t *testing.T) {
@@ -95,27 +92,13 @@ func TestExitCodes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("enroll exits %d: %s", code, out)
 	}
-	id := regexp.MustCompile(`Card UUID +(\S+)`).FindStringSubmatch(out)[1]
 
 	// Pick one card certificate serial to revoke twice -> ExitRevoked (6).
-	listOut, code := pivPKI(t, "-C", dir, "--json", "list")
-	if code != 0 {
-		t.Fatalf("list exits %d: %s", code, listOut)
+	m := regexp.MustCompile(`9A certificate +serial (\S+)`).FindStringSubmatch(out)
+	if len(m) != 2 {
+		t.Fatalf("no 9A certificate serial found in enroll output:\n%s", out)
 	}
-	var rs []pki.Record
-	if err := json.Unmarshal([]byte(listOut), &rs); err != nil {
-		t.Fatal(err)
-	}
-	var cardSerial string
-	for i := range rs {
-		if rs[i].CardUUID == id {
-			cardSerial = rs[i].Serial
-			break
-		}
-	}
-	if cardSerial == "" {
-		t.Fatalf("no card certificate found for %s", id)
-	}
+	cardSerial := m[1]
 	if out, code := pivPKI(t, "-C", dir, "revoke", "--serial", cardSerial, "--reason", "superseded"); code != 0 {
 		t.Fatalf("first revoke exits %d: %s", code, out)
 	}
