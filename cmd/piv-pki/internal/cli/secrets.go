@@ -30,15 +30,15 @@ func (a *App) prompter() termio.Prompter {
 // the same for every key, or else typed at the terminal, once a run for each
 // key, and twice where confirm, as for a key being made. Call the returned
 // cleanup function to zero cached passphrases when done.
-func (a *App) passphrases(confirm bool) (func(name string) ([]byte, error), func()) {
+func (a *App) passphrases(confirm bool) (lookup func(name string) ([]byte, error), cleanup func()) {
 	typed := map[string][]byte{}
-	cleanup := func() {
+	cleanup = func() {
 		for k, v := range typed {
 			clear(v)
 			delete(typed, k)
 		}
 	}
-	fn := func(name string) ([]byte, error) {
+	lookup = func(name string) ([]byte, error) {
 		if v, ok := os.LookupEnv("PIV_PKI_PASSPHRASE"); ok {
 			return []byte(v), nil
 		}
@@ -64,7 +64,7 @@ func (a *App) passphrases(confirm bool) (func(name string) ([]byte, error), func
 		typed[name] = p
 		return bytes.Clone(p), nil
 	}
-	return fn, cleanup
+	return lookup, cleanup
 }
 
 // secret is the secret env holds, or else what is typed at the terminal,
@@ -85,13 +85,13 @@ func (a *App) secret(env, prompt string) ([]byte, error) {
 
 // pinSource is the card's PIN, PIV_PIN or asked for, once a run. Call the
 // returned cleanup function to zero the cached PIN when done.
-func (a *App) pinSource() (func(piv.Reference) ([]byte, error), func()) {
+func (a *App) pinSource() (source func(piv.Reference) ([]byte, error), cleanup func()) {
 	var kept []byte
-	cleanup := func() {
+	cleanup = func() {
 		clear(kept)
 		kept = nil
 	}
-	fn := func(ref piv.Reference) ([]byte, error) {
+	source = func(ref piv.Reference) ([]byte, error) {
 		if kept == nil {
 			p, err := a.secret("PIV_PIN", "The card's PIN ("+ref.String()+"): ")
 			if err != nil {
@@ -101,5 +101,5 @@ func (a *App) pinSource() (func(piv.Reference) ([]byte, error), func()) {
 		}
 		return bytes.Clone(kept), nil
 	}
-	return fn, cleanup
+	return source, cleanup
 }

@@ -16,14 +16,14 @@ import (
 	pki "github.com/smartcard-go/piv-pki"
 )
 
-func runComplete(t *testing.T, args ...string) (string, string) {
+func runComplete(t *testing.T, args ...string) (stdout, stderr string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var outBuf, errBuf bytes.Buffer
 	full := append([]string{"__complete"}, args...)
-	if code := Execute(t.Context(), full, &stdout, &stderr); code != 0 {
-		t.Fatalf("__complete %v exited %d\nstdout:\n%s\nstderr:\n%s", args, code, stdout.String(), stderr.String())
+	if code := Execute(t.Context(), full, &outBuf, &errBuf); code != 0 {
+		t.Fatalf("__complete %v exited %d\nstdout:\n%s\nstderr:\n%s", args, code, outBuf.String(), errBuf.String())
 	}
-	return stdout.String(), stderr.String()
+	return outBuf.String(), errBuf.String()
 }
 
 func TestShellCompletions(t *testing.T) {

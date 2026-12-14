@@ -120,44 +120,9 @@ func Decrypt(b, passphrase []byte) (crypto.Signer, error) {
 	if block == nil || block.Type != PEMType {
 		return nil, fmt.Errorf("pkcs8: no %s PEM block", PEMType)
 	}
-	var info encryptedPrivateKeyInfo
-	if rest, err := asn1.Unmarshal(block.Bytes, &info); err != nil || len(rest) > 0 {
-		return nil, fmt.Errorf("pkcs8: malformed EncryptedPrivateKeyInfo: %w", errors.Join(err, trailing(rest)))
-	}
-	if !info.Algorithm.Algorithm.Equal(oidPBES2) {
-		return nil, fmt.Errorf("pkcs8: encrypted with %v, not PBES2", info.Algorithm.Algorithm)
-	}
-	var params pbes2Params
-	if rest, err := asn1.Unmarshal(info.Algorithm.Parameters.FullBytes, &params); err != nil || len(rest) > 0 {
-		return nil, fmt.Errorf("pkcs8: malformed PBES2 parameters: %w", errors.Join(err, trailing(rest)))
-	}
-	if !params.KeyDerivationFunc.Algorithm.Equal(oidPBKDF2) || !params.EncryptionScheme.Algorithm.Equal(oidAES256CBC) {
-		return nil, fmt.Errorf("pkcs8: PBES2 with %v and %v, not PBKDF2 and AES-256-CBC",
-			params.KeyDerivationFunc.Algorithm, params.EncryptionScheme.Algorithm)
-	}
-	var kdf pbkdf2Params
-	if rest, err := asn1.Unmarshal(params.KeyDerivationFunc.Parameters.FullBytes, &kdf); err != nil || len(rest) > 0 {
-		return nil, fmt.Errorf("pkcs8: malformed PBKDF2 parameters: %w", errors.Join(err, trailing(rest)))
-	}
-	if len(kdf.Salt) < 8 {
-		return nil, fmt.Errorf("pkcs8: PBKDF2 salt of %d bytes is too short (minimum 8)", len(kdf.Salt))
-	}
-	if !kdf.PRF.Algorithm.Equal(oidHMACSHA256) {
-		return nil, fmt.Errorf("pkcs8: PBKDF2 with %v, not HMAC-SHA-256", kdf.PRF.Algorithm)
-	}
-	if kdf.KeyLength != 0 && kdf.KeyLength != 32 {
-		return nil, fmt.Errorf("pkcs8: a PBKDF2 key of %d bytes, not 32", kdf.KeyLength)
-	}
-	var iv []byte
-	if rest, err := asn1.Unmarshal(params.EncryptionScheme.Parameters.FullBytes, &iv); err != nil || len(rest) > 0 || len(iv) != aes.BlockSize {
-		return nil, errors.New("pkcs8: malformed AES-256-CBC IV")
-	}
-	if len(info.EncryptedData) == 0 || len(info.EncryptedData)%aes.BlockSize != 0 {
-		return nil, errors.New("pkcs8: the encrypted key is not whole AES blocks")
-	}
-	const maxIterations = 10_000_000
-	if kdf.IterationCount <= 0 || kdf.IterationCount > maxIterations {
-		return nil, fmt.Errorf("pkcs8: PBKDF2 iteration count %d is out of range (1..%d)", kdf.IterationCount, maxIterations)
+	kdf, iv, encrypted, err := parsePBES2(block.Bytes)
+	if err != nil {
+		return nil, err
 	}
 	k, err := pbkdf2.Key(sha256.New, string(passphrase), kdf.Salt, kdf.IterationCount, 32)
 	if err != nil {
@@ -168,9 +133,9 @@ func Decrypt(b, passphrase []byte) (crypto.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	der := make([]byte, len(info.EncryptedData))
+	der := make([]byte, len(encrypted))
 	defer clear(der)
-	cipher.NewCBCDecrypter(c, iv).CryptBlocks(der, info.EncryptedData)
+	cipher.NewCBCDecrypter(c, iv).CryptBlocks(der, encrypted)
 	der, ok := unpad(der, aes.BlockSize)
 	if !ok {
 		return nil, ErrPassphrase
@@ -184,6 +149,47 @@ func Decrypt(b, passphrase []byte) (crypto.Signer, error) {
 		return nil, fmt.Errorf("pkcs8: a %T cannot sign", key)
 	}
 	return signer, nil
+}
+
+func parsePBES2(der []byte) (kdf pbkdf2Params, iv, encrypted []byte, err error) {
+	var info encryptedPrivateKeyInfo
+	if rest, err := asn1.Unmarshal(der, &info); err != nil || len(rest) > 0 {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: malformed EncryptedPrivateKeyInfo: %w", errors.Join(err, trailing(rest)))
+	}
+	if !info.Algorithm.Algorithm.Equal(oidPBES2) {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: encrypted with %v, not PBES2", info.Algorithm.Algorithm)
+	}
+	var params pbes2Params
+	if rest, err := asn1.Unmarshal(info.Algorithm.Parameters.FullBytes, &params); err != nil || len(rest) > 0 {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: malformed PBES2 parameters: %w", errors.Join(err, trailing(rest)))
+	}
+	if !params.KeyDerivationFunc.Algorithm.Equal(oidPBKDF2) || !params.EncryptionScheme.Algorithm.Equal(oidAES256CBC) {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: PBES2 with %v and %v, not PBKDF2 and AES-256-CBC",
+			params.KeyDerivationFunc.Algorithm, params.EncryptionScheme.Algorithm)
+	}
+	if rest, err := asn1.Unmarshal(params.KeyDerivationFunc.Parameters.FullBytes, &kdf); err != nil || len(rest) > 0 {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: malformed PBKDF2 parameters: %w", errors.Join(err, trailing(rest)))
+	}
+	if len(kdf.Salt) < 8 {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: PBKDF2 salt of %d bytes is too short (minimum 8)", len(kdf.Salt))
+	}
+	if !kdf.PRF.Algorithm.Equal(oidHMACSHA256) {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: PBKDF2 with %v, not HMAC-SHA-256", kdf.PRF.Algorithm)
+	}
+	if kdf.KeyLength != 0 && kdf.KeyLength != 32 {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: a PBKDF2 key of %d bytes, not 32", kdf.KeyLength)
+	}
+	if rest, err := asn1.Unmarshal(params.EncryptionScheme.Parameters.FullBytes, &iv); err != nil || len(rest) > 0 || len(iv) != aes.BlockSize {
+		return pbkdf2Params{}, nil, nil, errors.New("pkcs8: malformed AES-256-CBC IV")
+	}
+	if len(info.EncryptedData) == 0 || len(info.EncryptedData)%aes.BlockSize != 0 {
+		return pbkdf2Params{}, nil, nil, errors.New("pkcs8: the encrypted key is not whole AES blocks")
+	}
+	const maxIterations = 10_000_000
+	if kdf.IterationCount <= 0 || kdf.IterationCount > maxIterations {
+		return pbkdf2Params{}, nil, nil, fmt.Errorf("pkcs8: PBKDF2 iteration count %d is out of range (1..%d)", kdf.IterationCount, maxIterations)
+	}
+	return kdf, iv, info.EncryptedData, nil
 }
 
 func trailing(rest []byte) error {
@@ -205,12 +211,13 @@ func unpad(b []byte, size int) ([]byte, bool) {
 	if len(b) == 0 || len(b)%size != 0 {
 		return nil, false
 	}
-	n := int(b[len(b)-1])
+	padByte := b[len(b)-1]
+	n := int(padByte)
 	valid := subtle.ConstantTimeLessOrEq(1, n) & subtle.ConstantTimeLessOrEq(n, size)
 	start := len(b) - size
 	for i := range size {
 		inPad := subtle.ConstantTimeLessOrEq(size-i, n)
-		match := subtle.ConstantTimeByteEq(b[start+i], byte(n))
+		match := subtle.ConstantTimeByteEq(b[start+i], padByte)
 		valid &= (1 - inPad) | match
 	}
 	if valid != 1 {

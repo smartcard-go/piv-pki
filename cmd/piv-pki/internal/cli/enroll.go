@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -58,7 +59,7 @@ func (a *App) enrollCmd() *cobra.Command {
 			"The Administration Key is PIV_ADMIN_KEY in hex, and the PIN PIV_PIN, or asked for.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runEnroll(cmd, &f)
+			return a.runEnroll(cmd.Context(), cmd, &f)
 		},
 	}
 	cmd.Flags().StringVar(&f.cardholder, "cardholder", "", "the cardholder, a JSON file: name, email, upn, fascn, expiry, printed")
@@ -72,8 +73,7 @@ func (a *App) enrollCmd() *cobra.Command {
 	return cmd
 }
 
-func (a *App) runEnroll(cmd *cobra.Command, f *enrollFlags) error {
-	ctx := cmd.Context()
+func (a *App) runEnroll(ctx context.Context, cmd *cobra.Command, f *enrollFlags) error {
 	p, cleanupPass, err := a.open()
 	if err != nil {
 		return err

@@ -92,10 +92,10 @@ func TestUnpadEdgeCases(t *testing.T) {
 	// Invalid padding values and corrupted padding bytes.
 	for _, bad := range [][]byte{
 		nil,
-		{1, 2, 3},                                       // not block multiple
-		append(bytes.Repeat([]byte{'A'}, 15), 0),        // 0 padding
-		append(bytes.Repeat([]byte{'A'}, 15), 17),       // > block size
-		append(bytes.Repeat([]byte{'A'}, 14), 0x01, 02), // mismatched pad byte
+		{1, 2, 3},                                // not block multiple
+		append(bytes.Repeat([]byte{'A'}, 15), 0), // 0 padding
+		append(bytes.Repeat([]byte{'A'}, 15), 17),        // > block size
+		append(bytes.Repeat([]byte{'A'}, 14), 0x01, 0o2), // mismatched pad byte
 	} {
 		if _, ok := unpad(bad, 16); ok {
 			t.Errorf("unpad(%x) unexpectedly succeeded", bad)

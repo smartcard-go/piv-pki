@@ -270,7 +270,7 @@ func (p *PKI) answerOCSP(w http.ResponseWriter, responders map[string]*responder
 	p.writeOCSP(w, resp)
 }
 
-func (p *PKI) writeOCSP(w http.ResponseWriter, resp []byte) {
+func (*PKI) writeOCSP(w http.ResponseWriter, resp []byte) {
 	w.Header().Set("Content-Type", "application/ocsp-response")
 	_, _ = w.Write(resp)
 }

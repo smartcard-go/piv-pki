@@ -50,6 +50,8 @@ func (a Algorithm) generate() (crypto.Signer, error) {
 
 // samePublic reports whether key is the private key of cert.
 func samePublic(key crypto.Signer, cert *x509.Certificate) bool {
-	pub, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool })
+	pub, ok := key.Public().(interface {
+		Equal(other crypto.PublicKey) bool
+	})
 	return ok && pub.Equal(cert.PublicKey)
 }

@@ -23,7 +23,7 @@ func TestServe(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		app := &App{Out: io.Discard, Err: io.Discard}
-		cmd := app.NewRootCmd()
+		cmd := app.NewRootCmd() //nolint:contextcheck // Cobra binds ctx via ExecuteContext
 		cmd.SetArgs([]string{"--dir", dir, "serve", "--listen", addr})
 		done <- cmd.ExecuteContext(ctx)
 	}()

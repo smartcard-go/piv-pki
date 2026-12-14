@@ -158,7 +158,7 @@ func (p *PKI) verifySlot(ctx context.Context, card *piv.Card, slot piv.Slot, chu
 		v.addf(name+" issuance", CheckFail, "issued for card %s, not this one", r.CardUUID)
 	case r.Kind != slotKind(slot):
 		v.addf(name+" issuance", CheckFail, "issued for slot %s, not %s", r.Kind, slotKind(slot))
-	case !recordCertMatches(r, cert):
+	case !recordCertMatches(&r, cert):
 		v.addf(name+" issuance", CheckFail, "certificate does not match issued record")
 	default:
 		v.addf(name+" status", CheckPass, "issued by %s, not revoked", r.Issuer)
@@ -184,7 +184,7 @@ func (p *PKI) checkSignerStatus(signer *x509.Certificate, opts x509.VerifyOption
 	if r.Revoked != nil {
 		return fmt.Errorf("content signer %s revoked on %s: %s", signer.Subject.CommonName, r.Revoked.Time.Format(time.DateOnly), r.Revoked.Reason)
 	}
-	if !recordCertMatches(r, signer) {
+	if !recordCertMatches(&r, signer) {
 		return fmt.Errorf("content signer %s does not match issued record", signer.Subject.CommonName)
 	}
 	chains, err := signer.Verify(opts)
@@ -221,7 +221,7 @@ func (p *PKI) checkChainRevocation(chains [][]*x509.Certificate) error {
 	return lastErr
 }
 
-func recordCertMatches(r Record, cert *x509.Certificate) bool {
+func recordCertMatches(r *Record, cert *x509.Certificate) bool {
 	blk, _ := pem.Decode([]byte(r.Certificate))
 	return blk != nil && bytes.Equal(blk.Bytes, cert.Raw)
 }

@@ -15,7 +15,7 @@ import (
 // protection.
 func TestMain(m *testing.M) {
 	pkcs8.Iterations = 1000
-	os.Exit(m.Run())
+	m.Run()
 }
 
 // pivPKI runs the command with args, and is what it wrote and its exit code.

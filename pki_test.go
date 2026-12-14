@@ -30,7 +30,7 @@ func passphrase(name string) ([]byte, error) { return []byte("pass-" + name), ni
 // protection, and every test makes a PKI.
 func TestMain(m *testing.M) {
 	pkcs8.Iterations = 1000
-	os.Exit(m.Run())
+	m.Run()
 }
 
 func testConfig(profile Profile) Config {

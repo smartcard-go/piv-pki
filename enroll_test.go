@@ -382,6 +382,7 @@ func TestFit(t *testing.T) {
 // pivtest's SetObjectCapacity has it hold less than SP 800-73-5's containers.
 type testCard struct {
 	*pivtest.Card
+
 	failOnce tlv.Tag
 	refused  []int // the sizes refused for want of memory
 	chained  [][]byte

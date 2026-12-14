@@ -621,6 +621,8 @@ func proveKeyEstablishment(ctx context.Context, key *piv.Key) error {
 
 // samePublicKey reports whether a and b are the same public key.
 func samePublicKey(a, b crypto.PublicKey) bool {
-	k, ok := a.(interface{ Equal(crypto.PublicKey) bool })
+	k, ok := a.(interface {
+		Equal(other crypto.PublicKey) bool
+	})
 	return ok && k.Equal(b)
 }

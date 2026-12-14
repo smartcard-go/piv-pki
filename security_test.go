@@ -108,7 +108,7 @@ func TestOCSPGiantSerialAndOversizedGET(t *testing.T) {
 	// Oversized GET path must return MalformedRequest.
 	huge := strings.Repeat("A", 16<<10)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/piv/ocsp/"+huge, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/piv/ocsp/"+huge, nil))
 	if !bytes.Equal(rec.Body.Bytes(), ocsp.MalformedRequestErrorResponse) {
 		t.Errorf("oversized GET response = %x, want MalformedRequestErrorResponse", rec.Body.Bytes())
 	}
@@ -122,7 +122,7 @@ func TestOCSPGiantSerialAndOversizedGET(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/piv/ocsp", bytes.NewReader(ocspReq)))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/piv/ocsp", bytes.NewReader(ocspReq)))
 	resp, err := ocsp.ParseResponse(rec.Body.Bytes(), issuing.Certificate)
 	if err != nil {
 		t.Fatalf("ParseResponse for giant serial: %v", err)
@@ -133,7 +133,7 @@ func TestOCSPGiantSerialAndOversizedGET(t *testing.T) {
 
 	// GET with the same request also returns Unknown.
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/piv/ocsp/"+base64.StdEncoding.EncodeToString(ocspReq), nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/piv/ocsp/"+base64.StdEncoding.EncodeToString(ocspReq), nil))
 	resp, err = ocsp.ParseResponse(rec.Body.Bytes(), issuing.Certificate)
 	if err != nil || resp.Status != ocsp.Unknown {
 		t.Errorf("GET giant serial OCSP = (%v, %v), want Unknown", resp, err)
