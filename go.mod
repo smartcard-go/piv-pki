@@ -4,11 +4,11 @@ go 1.27
 
 require (
 	github.com/smartcard-go/clikit v0.0.0-20261214165905-2d283677a24e
-	github.com/smartcard-go/cms v0.0.3-0.20261210092443-6888022e1340
-	github.com/smartcard-go/iso7816 v0.0.4-0.20261210092442-802049ceaf3f
-	github.com/smartcard-go/jpeg2000 v0.0.2-0.20261210092445-e4eb94a1c98f
+	github.com/smartcard-go/cms v0.1.0
+	github.com/smartcard-go/iso7816 v0.1.0
+	github.com/smartcard-go/jpeg2000 v0.1.0
 	github.com/smartcard-go/pcsc v0.0.3-0.20261210092439-16830a802d00
-	github.com/smartcard-go/piv v0.0.7-0.20261210151125-c6044ce14066
+	github.com/smartcard-go/piv v0.0.7-0.20261214170544-21d5dfb2e611
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.61.0
 )
