@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -7,8 +7,9 @@ import (
 )
 
 func TestVersion(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
-	if code := run([]string{"piv-pki", "--version"}, &out, &out); code != 0 {
+	if code := Execute(t.Context(), []string{"--version"}, &out, &out); code != 0 {
 		t.Fatalf("--version exits %d: %s", code, out.String())
 	}
 	if !strings.HasPrefix(out.String(), "piv-pki version ") {
@@ -17,8 +18,9 @@ func TestVersion(t *testing.T) {
 }
 
 func TestHelp(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
-	if code := run([]string{"piv-pki"}, &out, &out); code != 0 {
+	if code := Execute(t.Context(), nil, &out, &out); code != 0 {
 		t.Fatalf("exits %d: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "issue the credentials of PIV cards") {

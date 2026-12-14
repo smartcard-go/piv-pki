@@ -234,6 +234,24 @@ func fit(img image.Image, maxW, maxH int) image.Image {
 	}
 	scale := min(float64(maxW)/float64(w), float64(maxH)/float64(h))
 	nw, nh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	if img.ColorModel() == color.GrayModel || img.ColorModel() == color.Gray16Model {
+		dst := image.NewGray(image.Rect(0, 0, nw, nh))
+		for y := range nh {
+			y0, y1 := b.Min.Y+y*h/nh, b.Min.Y+(y+1)*h/nh
+			for x := range nw {
+				x0, x1 := b.Min.X+x*w/nw, b.Min.X+(x+1)*w/nw
+				var sum, n uint64
+				for sy := y0; sy < max(y1, y0+1); sy++ {
+					for sx := x0; sx < max(x1, x0+1); sx++ {
+						cy, _, _, _ := img.At(sx, sy).RGBA()
+						sum, n = sum+uint64(cy), n+1
+					}
+				}
+				dst.SetGray(x, y, color.Gray{Y: uint8((sum / n) >> 8)}) //nolint:gosec // mean of 16-bit values shifted to 8-bit
+			}
+		}
+		return dst
+	}
 	dst := image.NewNRGBA(image.Rect(0, 0, nw, nh))
 	for y := range nh {
 		y0, y1 := b.Min.Y+y*h/nh, b.Min.Y+(y+1)*h/nh

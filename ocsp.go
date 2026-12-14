@@ -70,7 +70,9 @@ func (c *Config) ocspResponderTemplate(name, issuer string, now time.Time) (*x50
 // issuer, with a new key, named for the day, and makes it the one that
 // answers for the CA. The one before it is kept, and lapses on its own.
 func (p *PKI) NewOCSPResponder(issuer string) (*Authority, error) {
-	key, ca, err := p.Signer(issuer)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key, ca, err := p.signerByName(issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +81,7 @@ func (p *PKI) NewOCSPResponder(issuer string) (*Authority, error) {
 	}
 	now := p.now()
 	name := fmt.Sprintf("ocsp-%s-%s", issuer, now.UTC().Format("20060102"))
-	if _, err := p.Authority(name); err == nil {
+	if _, err := p.authority(name); err == nil {
 		return nil, fmt.Errorf("pki: %s has an OCSP responder of today's already: %s", issuer, name)
 	}
 	tmpl, err := p.config.ocspResponderTemplate(name, issuer, now)
@@ -109,26 +111,50 @@ type responder struct {
 // Appendix A has it, POST and GET. It opens each issuing CA's OCSP responder
 // key now, and answers from the record as it stands at each request.
 func (p *PKI) Handler() (http.Handler, error) {
+	p.mu.RLock()
 	responders := map[string]*responder{}
 	for issuer, name := range p.config.OCSPResponders {
-		ca, err := p.Authority(issuer)
+		ca, err := p.authority(issuer)
 		if err != nil {
+			p.mu.RUnlock()
 			return nil, err
 		}
-		key, a, err := p.Signer(name)
+		key, a, err := p.signerByName(name)
 		if err != nil {
+			p.mu.RUnlock()
 			return nil, err
 		}
 		responders[issuer] = &responder{ca: ca, cert: a.Certificate, key: key}
 	}
+	baseURL := p.config.BaseURL
+	p.mu.RUnlock()
+
 	prefix := "/"
-	if p.config.BaseURL != "" {
-		u, err := url.Parse(p.config.BaseURL)
+	if baseURL != "" {
+		u, err := url.Parse(baseURL)
 		if err != nil {
 			return nil, err
 		}
 		prefix = strings.TrimSuffix(u.Path, "/") + "/"
 	}
+	const (
+		maxOCSPGet         = 8 << 10
+		maxOCSPConcurrency = 8
+	)
+	sem := make(chan struct{}, maxOCSPConcurrency)
+	acquire := func(w http.ResponseWriter, r *http.Request) (func(), bool) {
+		select {
+		case sem <- struct{}{}:
+			return func() { <-sem }, true
+		case <-r.Context().Done():
+			p.writeOCSP(w, ocsp.TryLaterErrorResponse)
+			return nil, false
+		case <-time.After(2 * time.Second):
+			p.writeOCSP(w, ocsp.TryLaterErrorResponse)
+			return nil, false
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+prefix+"ocsp", func(w http.ResponseWriter, r *http.Request) {
 		der, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -136,14 +162,29 @@ func (p *PKI) Handler() (http.Handler, error) {
 			http.Error(w, "the request", http.StatusBadRequest)
 			return
 		}
+		release, ok := acquire(w, r)
+		if !ok {
+			return
+		}
+		defer release()
 		p.answerOCSP(w, responders, der)
 	})
 	mux.HandleFunc("GET "+prefix+"ocsp/{request...}", func(w http.ResponseWriter, r *http.Request) {
-		der, err := base64.StdEncoding.DecodeString(r.PathValue("request"))
+		raw := r.PathValue("request")
+		if len(raw) > maxOCSPGet {
+			p.writeOCSP(w, ocsp.MalformedRequestErrorResponse)
+			return
+		}
+		der, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
 			p.writeOCSP(w, ocsp.MalformedRequestErrorResponse)
 			return
 		}
+		release, ok := acquire(w, r)
+		if !ok {
+			return
+		}
+		defer release()
 		p.answerOCSP(w, responders, der)
 	})
 	mux.HandleFunc("GET "+prefix+"{file}", func(w http.ResponseWriter, r *http.Request) {
@@ -192,24 +233,34 @@ func (p *PKI) answerOCSP(w http.ResponseWriter, responders map[string]*responder
 		return
 	}
 	now := p.now().UTC()
+	if now.Before(r.cert.NotBefore) || !now.Before(r.cert.NotAfter) {
+		p.writeOCSP(w, ocsp.TryLaterErrorResponse)
+		return
+	}
+	nextUpdate := now.Add(DefaultOCSPValidity)
+	if nextUpdate.After(r.cert.NotAfter) {
+		nextUpdate = r.cert.NotAfter
+	}
 	tmpl := ocsp.Response{
 		Status:       ocsp.Unknown,
 		SerialNumber: req.SerialNumber,
 		ThisUpdate:   now,
-		NextUpdate:   now.Add(DefaultOCSPValidity),
+		NextUpdate:   nextUpdate,
 		Certificate:  r.cert,
 		IssuerHash:   req.HashAlgorithm,
 	}
-	switch rec, err := p.Record(serialHex(req.SerialNumber)); {
-	case err != nil && !errors.Is(err, ErrNotIssued):
-		p.writeOCSP(w, ocsp.InternalErrorErrorResponse)
-		return
-	case err != nil || rec.Issuer != r.ca.Name:
-		// Never issued by this CA: unknown, never good.
-	case rec.Revoked != nil:
-		tmpl.Status, tmpl.RevokedAt, tmpl.RevocationReason = ocsp.Revoked, rec.Revoked.Time, int(rec.Revoked.Reason)
-	default:
-		tmpl.Status = ocsp.Good
+	if req.SerialNumber != nil && req.SerialNumber.Sign() > 0 && req.SerialNumber.BitLen() <= 160 {
+		switch rec, err := p.Record(serialHex(req.SerialNumber)); {
+		case err != nil && !errors.Is(err, ErrNotIssued):
+			p.writeOCSP(w, ocsp.InternalErrorErrorResponse)
+			return
+		case err != nil || rec.Issuer != r.ca.Name:
+			// Never issued by this CA: unknown, never good.
+		case rec.Revoked != nil:
+			tmpl.Status, tmpl.RevokedAt, tmpl.RevocationReason = ocsp.Revoked, rec.Revoked.Time, int(rec.Revoked.Reason)
+		default:
+			tmpl.Status = ocsp.Good
+		}
 	}
 	resp, err := ocsp.CreateResponse(r.ca.Certificate, r.cert, tmpl, r.key)
 	if err != nil {

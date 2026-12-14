@@ -60,6 +60,15 @@ linters:
     - gomoddirectives
     - nakedret
     - nestif
+    - iface
+    - interfacebloat
+    - inamedparam
+    - embeddedstructfieldcheck
+    - gochecknoinits
+    - musttag
+    - exptostd
+    - errchkjson
+    - godot
   settings:
     gocognit:
       min-complexity: 30
@@ -73,6 +82,8 @@ linters:
       no-mixed-args: true
       kv-only: true
       context: scope
+    staticcheck:
+      checks: ["all"]
     govet:
       enable-all: true
       disable:
@@ -114,6 +125,46 @@ linters:
         - name: unreachable-code
         - name: var-declaration
         - name: var-naming
+        - name: unused-parameter
+        - name: unused-receiver
+        - name: early-return
+        - name: unnecessary-stmt
+        - name: confusing-results
+        - name: deep-exit
+        - name: defer
+        - name: import-shadowing
+        - name: modifies-value-receiver
+        - name: struct-tag
+        - name: unconditional-recursion
+        - name: identical-branches
+        - name: use-any
+        - name: datarace
+        - name: waitgroup-by-value
+        - name: atomic
+        - name: bool-literal-in-expr
+        - name: constant-logical-expr
+        - name: empty-block
+        - name: optimize-operands-order
+        - name: redundant-import-alias
+        - name: useless-break
+        - name: unexported-naming
+        - name: string-of-int
+        - name: range-val-address
+        - name: range-val-in-closure
+        - name: get-return
+        - name: errorf
+        - name: if-return
+        - name: empty-lines
+        - name: duplicated-imports
+        - name: call-to-gc
+        - name: unnecessary-format
+        - name: use-errors-new
+        - name: redundant-test-main-exit
+        - name: enforce-map-style
+        - name: enforce-slice-style
+        - name: comment-spacings
+        - name: filename-format
+        - name: max-control-nesting
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -131,12 +182,8 @@ linters:
       - path: cmd/piv-pki/
         linters: [ gosec ]
         text: "G304"
-      - path: example_test\.go
-        linters: [ testableexamples ]
       - path: _test\.go
-        linters: [ gocognit ]
-      - path: _test\.go
-        linters: [ gosec, forcetypeassert, unparam, gocritic ]
+        linters: [ gocognit, gosec, forcetypeassert, unparam, gocritic ]
 
 formatters:
   enable:

@@ -1,8 +1,7 @@
-package main
+package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -23,12 +22,35 @@ func TestMain(m *testing.M) {
 func pivPKI(t *testing.T, args ...string) (string, int) {
 	t.Helper()
 	var out bytes.Buffer
-	code := run(append([]string{"piv-pki"}, args...), &out, &out)
+	code := Execute(t.Context(), args, &out, &out)
 	return out.String(), code
+}
+
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	empty := t.TempDir()
+	t.Setenv("HOME", empty)
+	t.Setenv("XDG_CONFIG_HOME", empty)
+	for _, k := range []string{
+		"PIV_PKI_CONFIG", "PIV_PKI_DIR", "PIV_PKI_READER",
+		"PIV_PKI_LISTEN", "PIV_PKI_TRACE",
+		"PIV_READER",
+	} {
+		unsetEnv(t, k)
+	}
 }
 
 func newTestPKI(t *testing.T) string {
 	t.Helper()
+	isolateConfig(t)
 	dir := t.TempDir()
 	t.Setenv("PIV_PKI_PASSPHRASE", "secret")
 	out, code := pivPKI(t, "--dir", dir, "init", "--organization", "Example Org", "--country", "SE",
@@ -52,22 +74,26 @@ func TestInitListRevoke(t *testing.T) {
 		t.Errorf("ca list exits %d: %s", code, out)
 	}
 
-	out, code = pivPKI(t, "--dir", dir, "--json", "list")
+	out, code = pivPKI(t, "--dir", dir, "list")
 	if code != 0 {
 		t.Fatalf("list exits %d: %s", code, out)
 	}
-	var rs []pki.Record
-	if err := json.Unmarshal([]byte(out), &rs); err != nil {
-		t.Fatal(err)
-	}
-	var signer string
-	for i := range rs {
-		if rs[i].Kind == pki.RoleContentSigning.String() {
-			signer = rs[i].Serial
+	var (
+		rows   int
+		signer string
+	)
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == "SERIAL" || strings.HasPrefix(fields[0], "-") {
+			continue
+		}
+		rows++
+		if fields[1] == pki.RoleContentSigning.String() {
+			signer = fields[0]
 		}
 	}
-	if len(rs) != 4 || signer == "" { // the root, the issuing CA, content signing and OCSP
-		t.Fatalf("list: %+v", rs)
+	if rows != 4 || signer == "" { // the root, the issuing CA, content signing and OCSP
+		t.Fatalf("list (%d rows, signer=%q):\n%s", rows, signer, out)
 	}
 
 	out, code = pivPKI(t, "--dir", dir, "revoke", "--serial", signer, "--reason", "superseded")
@@ -101,8 +127,6 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
-// With no PIV_PKI_PASSPHRASE and no terminal, a key's passphrase is asked
-// for nowhere, and the command says so.
 func TestNoPassphrase(t *testing.T) {
 	dir := newTestPKI(t)
 	if err := os.Unsetenv("PIV_PKI_PASSPHRASE"); err != nil {

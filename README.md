@@ -17,8 +17,8 @@ piv-pki init --organization "Example Org" --country SE \
     --base-url http://pki.example.com/piv --agency-code 1234 --system-code 5678
 piv-pki ca list                         # the root CA, issuing CA, content signing key and OCSP responder
 piv-pki enroll --cardholder alice.json --facial-image alice.jpg
-piv-pki list                            # every certificate issued; --json for scripts
-piv-pki verify                          # check the card in the reader against the PKI; --no-pin, --json
+piv-pki list                            # every certificate issued
+piv-pki verify                          # check the card in the reader against the PKI; --no-pin
 piv-pki revoke --serial 3C94…           # or --card <Card UUID>; signs the CRL
 piv-pki crl                             # sign the CRLs again, before they lapse, and the bundles
 piv-pki serve --listen :8080            # serve publish/ and OCSP under the base URL's path
