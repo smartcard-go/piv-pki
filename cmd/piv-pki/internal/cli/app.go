@@ -41,6 +41,9 @@ type App struct {
 	Reader     string
 	Listen     string
 	Trace      bool
+	Server     string
+	Token      string
+	Insecure   bool
 }
 
 // Main runs the piv-pki CLI with args on standard OS streams and returns the
@@ -126,6 +129,9 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.StringVarP(&a.Dir, "dir", "C", ".", "the PKI's directory (env PIV_PKI_DIR)")
 	pf.StringVarP(&a.Reader, "reader", "r", "", "the reader whose card to use: its name, a part of it, or its number in piv-pki readers (env PIV_PKI_READER or PIV_READER)")
 	pf.BoolVar(&a.Trace, "trace", false, "write each command sent to the card, and its answer, to standard error; secrets left out")
+	pf.StringVar(&a.Server, "server", "", "piv-pki-server URL (env PIV_PKI_SERVER)")
+	pf.StringVar(&a.Token, "token", "", "API or enrollment token (env PIV_PKI_TOKEN)")
+	pf.BoolVar(&a.Insecure, "insecure", false, "skip TLS certificate verification when talking to --server")
 
 	caCmd := &cobra.Command{
 		Use:   "ca",
@@ -138,6 +144,10 @@ func (a *App) NewRootCmd() *cobra.Command {
 		caCmd,
 		a.listCmd(),
 		a.enrollCmd(),
+		a.recoverCmd(),
+		a.rootCmd(),
+		a.statusCmd(),
+		a.cardCmd(),
 		a.verifyCmd(),
 		a.serveCmd(),
 		a.revokeCmd(),

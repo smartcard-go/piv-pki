@@ -1,101 +1,93 @@
 # piv-pki
 
-A public key infrastructure for PIV cards: it issues the credentials a card
-holds, as FIPS 201-3 and SP 800-73-5 lay them out, the certificates for its
-keys and the objects its issuer signs. It is a Go library, package `pki`, and
-a command, `piv-pki`, on Linux, macOS and Windows.
+A personal/homelab **PIV Certification Authority (CA)** implementing NIST SP 800-73-5 and FIPS 201-3 (both `piv` and `piv-i` profiles).
 
-It makes a PKI from scratch, enrolls cards, with their keys, certificates
-and signed objects, verifies them, and revokes and publishes CRLs,
-certificate bundles and OCSP.
+Pure Go (`CGO_ENABLED=0`), backed by embedded SQLite (`modernc.org/sqlite`), `sqlc`, `goose` auto-migrations, ConnectRPC v2, and an embedded SvelteKit 2 / Svelte 5 web UI.
 
-## Use
+## Architecture
 
-```
-export PIV_PKI_DIR=~/pki                # or --dir; the current directory by default
-piv-pki init --organization "Example Org" --country SE \
-    --base-url http://pki.example.com/piv --agency-code 1234 --system-code 5678
-piv-pki ca list                         # the root CA, issuing CA, content signing key and OCSP responder
-piv-pki enroll --cardholder alice.json --facial-image alice.jpg
-piv-pki list                            # every certificate issued
-piv-pki verify                          # check the card in the reader against the PKI; --no-pin
-piv-pki revoke --serial 3C94…           # or --card <Card UUID>; signs the CRL
-piv-pki crl                             # sign the CRLs again, before they lapse, and the bundles
-piv-pki serve --listen :8080            # serve publish/ and OCSP under the base URL's path
-piv-pki ca ocsp-responder               # a new OCSP responder, before the one in use lapses
-```
+Two binaries keep smart-card hardware access on your workstation while the CA runs headless in a VM or container:
 
-`init` makes a root CA, an issuing CA it certifies, and a content signing key
-and an OCSP responder the issuing CA certifies, P-384 by default. Each key is encrypted (PKCS #8, PBES2
-with PBKDF2 and AES-256, as OpenSSL reads it) with a passphrase from
-`PIV_PKI_PASSPHRASE`, or typed at the terminal.
+| Binary | Role | PC/SC needed? |
+| --- | --- | --- |
+| `piv-pki-server` | CA daemon: ConnectRPC v2 API + embedded web UI (`--listen`), plain-HTTP CRL/delta-CRL/AIA/OCSP endpoint (`--public-listen`), and background maintenance scheduler | No |
+| `piv-pki` | Client CLI: talks to local smart-card readers via PC/SC and `piv-pki-server` over ConnectRPC (also retains offline/local directory mode and air-gapped `root` helpers) | Yes |
 
-- **Profiles.** `--profile piv` (the default) or `piv-i`. A PIV PKI names its
-  FASC-N agency and system codes; a PIV-I one uses 9999, as PIV-I cards do.
-- **Policies.** The certificate policies are the PKI's own: under
-  `--policy-arc` if you have an OID arc, or else a new one under 2.25, which
-  needs no registration. The PKI never asserts the federal PIV or PIV-I
-  policies; those are the federal PKI's to assert.
-- **URLs.** Certificates name where their issuer's CRL and certificate are:
-  `<base-url>/<CA>.crl` and `<base-url>/<CA>.p7c`, the certificates issued
-  to that CA. The root's certificate names `<base-url>/<root>-issued.p7c`,
-  the CA certificates it issued. The base URL is http,
-  never https: a relying party fetching a CRL over https would have to check
-  the server's certificate with that very CRL.
-- **OCSP.** Card and content signing certificates name `<base-url>/ocsp`,
-  which `serve` answers, POST or GET, from the record as it stands: good,
-  revoked, or unknown for a serial the CA never issued. A delegated responder
-  signs the answers; its certificate has id-pkix-ocsp-nocheck and lasts 90
-  days, so issue a new one with `ca ocsp-responder` before then and restart
-  `serve`.
-- **Authorities.** Several issuing CAs and content signing keys can live side by
-  side, each named and published at its own URLs, so that a new one takes
-  over without breaking the old ones' certificates.
+## Features
 
-The PKI's directory:
+- **Hierarchy:** Online Root + Issuing + Content Signing + delegated OCSP responder, or offline air-gapped Root CA (`piv-pki root init` / `piv-pki root sign-csr`).
+- **Encryption at rest:** CA and escrowed private keys encrypted with PBES2 PKCS#8 (PBKDF2-HMAC-SHA-256 + AES-256-CBC).
+- **Full PIV enrollment:** `9A`, `9C`, `9D`, `9E` slots, signed `CHUID`, `CCC`, `Discovery`, `PrintedInformation`, `FacialImage` (JPEG 2000 CBEFF-signed), optional `Fingerprints` (INCITS 378 CBEFF-signed), optional Secure Messaging CVC (SP 800-73-5), and signed `SecurityObject` (`EF.SO`).
+- **9D key escrow & recovery:** Optional server-side generation and PBES2-wrapped escrow of `9D` key-management keys with audited `piv-pki recover`.
+- **Revocation:** Full and delta CRLs (`/<ca>.crl`, `/<ca>-delta.crl`), auto-rotating delegated OCSP responder (`/ocsp`, GET & POST), AIA/SIA `.p7c` bundles.
+- **General-purpose CSR signing:** Issue `tls-server`, `tls-client`, and `smime` certificates from the Issuing CA.
+- **Authentication:** scrypt-hashed admin password, `HttpOnly` session cookies for the web UI, scoped Bearer API tokens (`pivpki_...`) for the CLI, and optional PIV `9A` mTLS (`--mtls-header` / `--mtls-allow` or direct TLS peer cert).
+- **Audit log:** Append-only SQLite log of CA initialization, issuance, enrollment, recovery, and revocation.
 
-| Path | What it is |
-|---|---|
-| `pki.json` | the configuration: profile, organization, base URL, policies, FASC-N codes, validity, algorithms |
-| `ca/<name>/` | an authority: `authority.json`, `certificate.pem`, and `key.pem`, encrypted |
-| `issued/<serial>.json` | every certificate issued, and its revocation; private, as it names the cardholders |
-| `publish/` | what is served under the base URL: the CRLs, and the CAs' certificate bundles (`.p7c`) |
+## Quick start
 
-## Install
+### 1. Start the server
 
-From a [release](https://github.com/smartcard-go/piv-pki/releases): an
-archive for Linux, macOS or Windows, on x86_64 or arm64, or a `.deb` or
-`.rpm` package. Each download's provenance is signed:
-
-```
-gh attestation verify piv-pki_Linux_x86_64.tar.gz --owner smartcard-go
+```bash
+piv-pki-server \
+  --db ./piv-pki.db \
+  --listen :8443 \
+  --public-listen :8080
 ```
 
-Or with Go:
+For unattended restarts, provide `PIV_PKI_PASSPHRASE` or `--passphrase-file /path/to/passphrase`.
+For TLS, pass `--tls-cert` and `--tls-key` (or run behind a reverse proxy).
 
-```
-go install github.com/smartcard-go/piv-pki/cmd/piv-pki@latest
-```
+Open `http://localhost:8443` (or your TLS URL), set the initial admin password, and run the **Initialize PKI** wizard.
 
-## Layout
+### 2. Enroll a PIV card
 
-| Package | What it is |
-|---|---|
-| `pki` (the module's root) | the PKI: its configuration, authorities, certificate profiles, record and CRLs |
-| `internal/pkcs8` | encrypted private keys, PKCS #8 with PBES2 |
-| `cmd/piv-pki` | the command |
+1. In the web UI, create a **Cardholder** (optionally upload a portrait photo).
+2. Under **PIV Cards**, allocate a card and open its detail page.
+3. Click **Create One-Time Token** to generate a short-lived ticket command:
 
-## Development
-
-```
-make test    # with the race detector
-make vet     # for Linux, macOS and Windows
-make lint
-make tidy    # the module's and the tools' go.mod
-make generate  # the enums' String and text methods, with enumer
+```bash
+piv-pki enroll --server https://pki.example.com --token enroll_...
 ```
 
-CI runs the tests on Linux and Windows, and vets every platform there.
-`make release` tags the next version on `main`, as svu works it out, and
-pushes the tag; the release workflow runs CI on it, then publishes the
-archives and packages with GoReleaser.
+The CLI generates keys on the card, sends only the public keys (SPKI) to `piv-pki-server`, writes the signed certificates and PIV data objects, reads them back to obtain a signed `SecurityObject` (`EF.SO`), and marks the card active.
+
+### 3. Offline Root CA (optional)
+
+```bash
+# On an air-gapped machine:
+piv-pki root init --org "Homelab" --out-cert root.pem --out-key root.key.pem
+
+# Paste root.pem into the Initialize PKI wizard to receive issuing.csr.pem, then sign it:
+piv-pki root sign-csr --root-cert root.pem --root-key root.key.pem --csr issuing.csr.pem --out issuing.pem
+```
+
+## Public PKI endpoints (`--public-listen`)
+
+Relying parties fetch revocation and AIA data over plain HTTP (as required by RFC 5280):
+
+- `GET /<ca>.crl` — latest full DER CRL
+- `GET /<ca>-delta.crl` — latest delta DER CRL
+- `GET /<ca>.p7c` — AIA PKCS#7 certs-only bundle
+- `GET /<ca>-issued.p7c` — SIA PKCS#7 certs-only bundle
+- `GET /<ca>.cer` / `GET /<ca>.pem` — CA certificate
+- `GET|POST /ocsp` — RFC 6960 OCSP responder
+
+## Building from source
+
+Pre-built static web assets live in `web/build` so `go build` / `go install` work without Node.js:
+
+```bash
+make build
+```
+
+To regenerate `sqlc` / `buf` bindings or rebuild the SvelteKit UI after edits:
+
+```bash
+make generate
+make web
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -41,6 +41,7 @@ type enrollFlags struct {
 	testFingerprints bool
 	maxObjectSize    int
 	adminAlgorithm   string
+	outEscrowKey     string
 }
 
 func (a *App) enrollCmd() *cobra.Command {
@@ -70,10 +71,18 @@ func (a *App) enrollCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&f.testFingerprints, "test-fingerprints", false, "made-up fingerprint minutiae, which match no one: for test cards")
 	cmd.Flags().IntVar(&f.maxObjectSize, "max-object-size", 0, "the most bytes the card holds of one object: 3052 for a YubiKey")
 	cmd.Flags().StringVar(&f.adminAlgorithm, "admin-algorithm", "", "the Administration Key's algorithm: 3des, aes128, aes192, aes256; by default, the one its length says")
+	cmd.Flags().StringVar(&f.outEscrowKey, "out-escrow-key", "", "write escrowed 9D PKCS#8 key PEM (mode 0600) during remote enrollment")
 	return cmd
 }
 
 func (a *App) runEnroll(ctx context.Context, cmd *cobra.Command, f *enrollFlags) error {
+	if a.Server != "" || os.Getenv("PIV_PKI_SERVER") != "" {
+		tok := a.authToken()
+		if tok == "" {
+			return clierr.Usage("remote enrollment requires --token (or PIV_PKI_TOKEN)")
+		}
+		return a.runRemoteEnroll(ctx, cmd, tok, f.maxObjectSize, f.adminAlgorithm, f.outEscrowKey)
+	}
 	p, cleanupPass, err := a.open()
 	if err != nil {
 		return err

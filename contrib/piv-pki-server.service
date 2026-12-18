@@ -1,0 +1,16 @@
+[Unit]
+Description=piv-pki Certification Authority Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/piv-pki-server --db /var/lib/piv-pki/pki.db --listen 127.0.0.1:8443 --public-listen 0.0.0.0:8080
+EnvironmentFile=-/etc/piv-pki/server.env
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+StateDirectory=piv-pki
+
+[Install]
+WantedBy=multi-user.target

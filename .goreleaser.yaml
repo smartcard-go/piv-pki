@@ -18,6 +18,21 @@ builds:
     goarch:
       - arm64
       - amd64
+  - id: piv-pki-server
+    main: ./cmd/piv-pki-server
+    binary: piv-pki-server
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Tag }}
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - arm64
+      - amd64
 
 archives:
   - formats: [ tar.gz ]
@@ -26,6 +41,7 @@ archives:
     files:
       - LICENSE
       - README.md
+      - contrib/piv-pki-server.service
       - THIRD_PARTY_LICENSES/**/*
     # this name template makes the OS and Arch compatible with the results of `uname`.
     name_template: >-
@@ -43,23 +59,28 @@ archives:
 nfpms:
   - &package
     id: deb
-    ids: [piv-pki]
+    ids:
+      - piv-pki
+      - piv-pki-server
     package_name: piv-pki
     file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
     maintainer: Christopher Lillthors <2980023+christopherL91@users.noreply.github.com>
     vendor: smartcard-go
     homepage: https://github.com/smartcard-go/piv-pki
     description: |-
-      A public key infrastructure for PIV cards.
+      A personal/homelab public key infrastructure for PIV cards.
 
-      piv-pki issues the credentials of PIV cards: the certificates for a
-      card's keys, and the objects its issuer signs.
+      Includes piv-pki (client CLI for enrolling and managing PIV cards via PC/SC)
+      and piv-pki-server (CA server with ConnectRPC v2 API, embedded SvelteKit web UI,
+      and CRL/AIA/OCSP distribution endpoint).
     license: MIT
     section: utils
     formats: [deb]
     dependencies: [libpcsclite1]
     recommends: [pcscd]
     contents:
+      - src: contrib/piv-pki-server.service
+        dst: /usr/lib/systemd/system/piv-pki-server.service
       - src: LICENSE
         dst: /usr/share/doc/piv-pki/LICENSE
         type: license

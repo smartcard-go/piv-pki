@@ -1,0 +1,277 @@
+// Package auth handles admin authentication for piv-pki-server:
+//   - scrypt-hashed admin password (stored in SQLite settings)
+//   - HttpOnly session cookies for the embedded SvelteKit web UI
+//   - Bearer API tokens (pivpki_...) for the CLI
+//   - Optional PIV 9A mTLS (via direct TLS peer cert or reverse-proxy SHA-256 header)
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"golang.org/x/crypto/scrypt"
+)
+
+const (
+	SessionCookieName = "pivpki_session"
+	adminHashKey      = "admin_password_hash"
+	sessionTTL        = 24 * time.Hour
+)
+
+// Options configures optional mTLS authentication.
+type Options struct {
+	MTLSHeader     string   // e.g. "X-Client-Cert-SHA256"
+	MTLSAllowedHex []string // uppercase SHA-256 fingerprints allowed as admin
+}
+
+// Manager provides authentication and token management backed by SQLite.
+type Manager struct {
+	q       *sqlcgen.Queries
+	allowed map[string]bool
+	header  string
+}
+
+// New constructs an auth Manager.
+func New(q *sqlcgen.Queries, opts Options) *Manager {
+	allowed := make(map[string]bool, len(opts.MTLSAllowedHex))
+	for _, fp := range opts.MTLSAllowedHex {
+		fp = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(fp), ":", ""))
+		if fp != "" {
+			allowed[fp] = true
+		}
+	}
+	return &Manager{
+		q:       q,
+		allowed: allowed,
+		header:  strings.TrimSpace(opts.MTLSHeader),
+	}
+}
+
+// IsConfigured reports whether an admin password has been set.
+func (m *Manager) IsConfigured(ctx context.Context) (bool, error) {
+	_, err := m.q.GetSetting(ctx, adminHashKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SetPassword hashes and persists the admin password.
+func (m *Manager) SetPassword(ctx context.Context, password string) error {
+	if len(password) < 8 {
+		return errors.New("admin password must be at least 8 characters")
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	dk, err := scrypt.Key([]byte(password), salt, 32768, 8, 1, 32)
+	if err != nil {
+		return err
+	}
+	encoded := fmt.Sprintf("scrypt$%s$%s", hex.EncodeToString(salt), hex.EncodeToString(dk))
+	return m.q.SetSetting(ctx, sqlcgen.SetSettingParams{
+		Key:       adminHashKey,
+		Value:     encoded,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// VerifyPassword checks password against the stored scrypt hash.
+func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, error) {
+	stored, err := m.q.GetSetting(ctx, adminHashKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parts := strings.Split(stored, "$")
+	if len(parts) != 3 || parts[0] != "scrypt" {
+		return false, errors.New("corrupt password hash")
+	}
+	salt, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return false, err
+	}
+	want, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return false, err
+	}
+	got, err := scrypt.Key([]byte(password), salt, 32768, 8, 1, len(want))
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+// CreateSession creates a new opaque session token stored as SHA-256.
+func (m *Manager) CreateSession(ctx context.Context, subject string) (string, error) {
+	raw, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	if err := m.q.InsertSession(ctx, sqlcgen.InsertSessionParams{
+		TokenHash: HashToken(raw),
+		Subject:   subject,
+		ExpiresAt: now.Add(sessionTTL).Format(time.RFC3339),
+		CreatedAt: now.Format(time.RFC3339),
+	}); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+// DeleteSession invalidates a session token.
+func (m *Manager) DeleteSession(ctx context.Context, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	return m.q.DeleteSession(ctx, HashToken(raw))
+}
+
+// CreateAPIToken mints a new CLI Bearer token ("pivpki_<b64url>").
+func (m *Manager) CreateAPIToken(ctx context.Context, id, name string, expiresInDays int32) (sqlcgen.ApiToken, string, error) {
+	if strings.TrimSpace(name) == "" {
+		return sqlcgen.ApiToken{}, "", errors.New("token name is required")
+	}
+	raw, err := randomToken(32)
+	if err != nil {
+		return sqlcgen.ApiToken{}, "", err
+	}
+	secret := "pivpki_" + raw
+	prefix := secret[:14]
+	now := time.Now().UTC()
+	var exp sql.NullString
+	if expiresInDays > 0 {
+		exp = sql.NullString{String: now.AddDate(0, 0, int(expiresInDays)).Format(time.RFC3339), Valid: true}
+	}
+	if err := m.q.InsertAPIToken(ctx, sqlcgen.InsertAPITokenParams{
+		ID:        id,
+		Name:      strings.TrimSpace(name),
+		TokenHash: HashToken(secret),
+		Prefix:    prefix,
+		ExpiresAt: exp,
+		CreatedAt: now.Format(time.RFC3339),
+	}); err != nil {
+		return sqlcgen.ApiToken{}, "", err
+	}
+	return sqlcgen.ApiToken{
+		ID:        id,
+		Name:      strings.TrimSpace(name),
+		Prefix:    prefix,
+		ExpiresAt: exp,
+		CreatedAt: now.Format(time.RFC3339),
+	}, secret, nil
+}
+
+// Authenticate inspects an incoming HTTP request (Bearer token, session cookie,
+// or mTLS fingerprint) and returns (subject, true) if authenticated.
+func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (string, bool) {
+	now := time.Now().UTC()
+
+	// 1. Authorization: Bearer <token>
+	if hdr := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(hdr), "bearer ") {
+		tok := strings.TrimSpace(hdr[7:])
+		if tok != "" {
+			if rec, err := m.q.GetAPITokenByHash(ctx, HashToken(tok)); err == nil {
+				if rec.ExpiresAt.Valid {
+					if t, err := time.Parse(time.RFC3339, rec.ExpiresAt.String); err == nil && now.After(t) {
+						return "", false
+					}
+				}
+				_ = m.q.TouchAPIToken(ctx, sqlcgen.TouchAPITokenParams{
+					LastUsedAt: sql.NullString{String: now.Format(time.RFC3339), Valid: true},
+					ID:         rec.ID,
+				})
+				return "token:" + rec.Name, true
+			}
+			// Also allow session tokens as Bearer.
+			if subj, ok := m.checkSession(ctx, tok, now); ok {
+				return subj, true
+			}
+		}
+	}
+
+	// 2. Session cookie
+	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+		if subj, ok := m.checkSession(ctx, c.Value, now); ok {
+			return subj, true
+		}
+	}
+
+	// 3. Optional mTLS client cert fingerprint
+	if len(m.allowed) > 0 {
+		if m.header != "" {
+			fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.Header.Get(m.header)), ":", ""))
+			if m.allowed[fp] {
+				return "mtls:" + fp[:12], true
+			}
+		}
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+			fp := strings.ToUpper(hex.EncodeToString(sum[:]))
+			if m.allowed[fp] {
+				return "mtls:" + r.TLS.PeerCertificates[0].Subject.CommonName, true
+			}
+		}
+	}
+
+	return "", false
+}
+
+func (m *Manager) checkSession(ctx context.Context, raw string, now time.Time) (string, bool) {
+	sess, err := m.q.GetSession(ctx, HashToken(raw))
+	if err != nil {
+		return "", false
+	}
+	exp, err := time.Parse(time.RFC3339, sess.ExpiresAt)
+	if err != nil || now.After(exp) {
+		_ = m.q.DeleteSession(ctx, HashToken(raw))
+		return "", false
+	}
+	return sess.Subject, true
+}
+
+// HashToken returns the lowercase SHA-256 hex digest of a secret token.
+func HashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// RandomToken returns n random bytes encoded as base64url (no padding).
+func RandomToken(n int) (string, error) { return randomToken(n) }
+
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// SessionCookieHeader builds a Set-Cookie header value for raw.
+func SessionCookieHeader(raw string, secure bool, maxAge int) string {
+	c := &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    raw,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+		MaxAge:   maxAge,
+	}
+	return c.String()
+}

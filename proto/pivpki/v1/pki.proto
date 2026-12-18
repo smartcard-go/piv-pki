@@ -1,0 +1,539 @@
+syntax = "proto3";
+
+package pivpki.v1;
+
+// ---------------------------------------------------------------------------
+// AuthService
+// ---------------------------------------------------------------------------
+service AuthService {
+  rpc Status(Empty) returns (AuthStatusResponse);
+  rpc Setup(SetupRequest) returns (Empty);
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc Logout(Empty) returns (Empty);
+  rpc Unlock(UnlockRequest) returns (Empty);
+  rpc ListAPITokens(Empty) returns (ListAPITokensResponse);
+  rpc CreateAPIToken(CreateAPITokenRequest) returns (CreateAPITokenResponse);
+  rpc RevokeAPIToken(RevokeAPITokenRequest) returns (Empty);
+}
+
+message Empty {}
+
+message AuthStatusResponse {
+  bool admin_configured = 1;
+  bool authenticated = 2;
+  string subject = 3;
+  bool pki_initialized = 4;
+  bool pki_unlocked = 5;
+}
+
+message SetupRequest {
+  string password = 1;
+}
+
+message LoginRequest {
+  string password = 1;
+}
+
+message LoginResponse {
+  string token = 1;
+  string subject = 2;
+}
+
+message UnlockRequest {
+  string passphrase = 1;
+}
+
+message APIToken {
+  string id = 1;
+  string name = 2;
+  string prefix = 3;
+  string last_used_at = 4;
+  string expires_at = 5;
+  string revoked_at = 6;
+  string created_at = 7;
+}
+
+message ListAPITokensResponse {
+  repeated APIToken tokens = 1;
+}
+
+message CreateAPITokenRequest {
+  string name = 1;
+  int32 expires_in_days = 2; // 0 = no expiry
+}
+
+message CreateAPITokenResponse {
+  APIToken token = 1;
+  string secret = 2; // returned only once
+}
+
+message RevokeAPITokenRequest {
+  string id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// PKIService
+// ---------------------------------------------------------------------------
+service PKIService {
+  rpc GetDashboard(Empty) returns (DashboardResponse);
+  rpc GetConfig(Empty) returns (PKIConfig);
+  rpc InitPKI(InitPKIRequest) returns (InitPKIResponse);
+  rpc ListAuthorities(Empty) returns (ListAuthoritiesResponse);
+  rpc CreateIssuingCA(CreateIssuingCARequest) returns (Authority);
+  rpc RotateOCSPResponder(RotateOCSPRequest) returns (Authority);
+  rpc RegenerateCRLs(Empty) returns (Empty);
+  rpc ListCRLs(Empty) returns (ListCRLsResponse);
+  rpc SignOfflineCSR(SignOfflineCSRRequest) returns (SignOfflineCSRResponse);
+  rpc ExportBundle(ExportBundleRequest) returns (ExportBundleResponse);
+}
+
+message DashboardResponse {
+  bool initialized = 1;
+  bool unlocked = 2;
+  string organization = 3;
+  string profile = 4;
+  int64 authorities_count = 5;
+  int64 cardholders_count = 6;
+  int64 cards_count = 7;
+  int64 active_cards_count = 8;
+  int64 certificates_count = 9;
+  int64 revoked_count = 10;
+  int64 expiring_soon_count = 11;
+  int64 escrowed_keys_count = 12;
+  repeated AuditLog recent_audit = 13;
+}
+
+message PKIConfig {
+  string profile = 1;       // "piv" or "piv-i"
+  string organization = 2;
+  string country = 3;
+  string base_url = 4;
+  string policy_arc = 5;
+  int32 agency_code = 6;
+  int32 system_code = 7;
+  string issuing_ca = 8;
+  string content_signing = 9;
+  int32 card_validity_days = 10;
+  int32 crl_validity_days = 11;
+}
+
+message InitPKIRequest {
+  string profile = 1;       // "piv" or "piv-i"
+  string organization = 2;
+  string country = 3;
+  string base_url = 4;      // http://... for CRL/AIA/OCSP
+  string policy_arc = 5;    // optional; auto-generated under 2.25 if empty
+  int32 agency_code = 6;
+  int32 system_code = 7;
+  string passphrase = 8;    // encrypts CA keys in SQLite
+  string offline_root_cert_pem = 9; // optional: if set, Root is offline and issuing CA CSR is returned
+}
+
+message InitPKIResponse {
+  PKIConfig config = 1;
+  repeated Authority authorities = 2;
+  string issuing_csr_pem = 3; // populated only when offline_root_cert_pem was supplied
+}
+
+message Authority {
+  string name = 1;
+  string role = 2;
+  string issuer = 3;
+  string algorithm = 4;
+  bool is_offline = 5;
+  string serial = 6;
+  string not_before = 7;
+  string not_after = 8;
+  int64 crl_number = 9;
+  string revoked_at = 10;
+  string cert_pem = 11;
+  string created_at = 12;
+}
+
+message ListAuthoritiesResponse {
+  repeated Authority authorities = 1;
+}
+
+message CreateIssuingCARequest {
+  string name = 1;
+  string root_name = 2;
+  string algorithm = 3; // e.g. "eccp384"
+  bool make_default = 4;
+}
+
+message RotateOCSPRequest {
+  string issuer_name = 1;
+}
+
+message CRLInfo {
+  string issuer = 1;
+  int64 crl_number = 2;
+  bool is_delta = 3;
+  string this_update = 4;
+  string next_update = 5;
+  int32 size_bytes = 6;
+}
+
+message ListCRLsResponse {
+  repeated CRLInfo crls = 1;
+}
+
+message SignOfflineCSRRequest {
+  string csr_pem = 1;
+  string role = 2; // "issuing"
+  int32 validity_days = 3;
+}
+
+message SignOfflineCSRResponse {
+  string cert_pem = 1;
+  string serial = 2;
+}
+
+message ExportBundleRequest {
+  string ca_name = 1;
+  string format = 2; // "pem" or "p7c"
+}
+
+message ExportBundleResponse {
+  bytes data = 1;
+  string filename = 2;
+  string content_type = 3;
+}
+
+// ---------------------------------------------------------------------------
+// CardholderService
+// ---------------------------------------------------------------------------
+service CardholderService {
+  rpc ListCardholders(Empty) returns (ListCardholdersResponse);
+  rpc GetCardholder(IDRequest) returns (Cardholder);
+  rpc CreateCardholder(CreateCardholderRequest) returns (Cardholder);
+  rpc UpdateCardholder(UpdateCardholderRequest) returns (Cardholder);
+  rpc DeleteCardholder(IDRequest) returns (Empty);
+  rpc SetFacialImage(SetFacialImageRequest) returns (Empty);
+}
+
+message IDRequest {
+  string id = 1;
+}
+
+message Cardholder {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+  string upn = 4;
+  string cardholder_uuid = 5;
+  string employee_affiliation = 6;
+  string org_affiliation_1 = 7;
+  string org_affiliation_2 = 8;
+  string agency_serial = 9;
+  bool has_facial_image = 10;
+  bytes facial_image = 11; // included on GetCardholder
+  string facial_mime = 12;
+  string created_at = 13;
+  string updated_at = 14;
+}
+
+message ListCardholdersResponse {
+  repeated Cardholder cardholders = 1;
+}
+
+message CreateCardholderRequest {
+  string name = 1;
+  string email = 2;
+  string upn = 3;
+  string employee_affiliation = 4;
+  string org_affiliation_1 = 5;
+  string org_affiliation_2 = 6;
+  string agency_serial = 7;
+}
+
+message UpdateCardholderRequest {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+  string upn = 4;
+  string employee_affiliation = 5;
+  string org_affiliation_1 = 6;
+  string org_affiliation_2 = 7;
+  string agency_serial = 8;
+}
+
+message SetFacialImageRequest {
+  string cardholder_id = 1;
+  bytes data = 2;
+  string mime = 3; // image/jpeg, image/png, image/jp2
+}
+
+// ---------------------------------------------------------------------------
+// CardService
+// ---------------------------------------------------------------------------
+service CardService {
+  rpc ListCards(ListCardsRequest) returns (ListCardsResponse);
+  rpc GetCard(CardUUIDRequest) returns (CardDetail);
+  rpc CreateCard(CreateCardRequest) returns (Card);
+  rpc RevokeCard(RevokeCardRequest) returns (Empty);
+  rpc DeleteCard(CardUUIDRequest) returns (Empty);
+  rpc CreateEnrollmentToken(CreateEnrollmentTokenRequest) returns (CreateEnrollmentTokenResponse);
+  rpc ListEnrollmentTokens(Empty) returns (ListEnrollmentTokensResponse);
+  rpc RevokeEnrollmentToken(IDRequest) returns (Empty);
+  rpc ListEscrowedKeys(ListEscrowedKeysRequest) returns (ListEscrowedKeysResponse);
+}
+
+message CardUUIDRequest {
+  string card_uuid = 1;
+}
+
+message ListCardsRequest {
+  string cardholder_id = 1; // optional filter
+}
+
+message Card {
+  string card_uuid = 1;
+  string cardholder_id = 2;
+  string cardholder_name = 3;
+  string fascn_hex = 4;
+  string label = 5;
+  string status = 6; // pending, active, revoked, retired
+  string issued_at = 7;
+  string expires_at = 8;
+  int32 max_object_size = 9;
+  bool has_cvc = 10;
+  string created_at = 11;
+}
+
+message CardDetail {
+  Card card = 1;
+  Cardholder cardholder = 2;
+  repeated Certificate certificates = 3;
+  repeated EscrowedKey escrowed_keys = 4;
+}
+
+message ListCardsResponse {
+  repeated Card cards = 1;
+}
+
+message CreateCardRequest {
+  string cardholder_id = 1;
+  string label = 2;
+  int32 validity_days = 3; // 0 = use PKI default
+  int32 max_object_size = 4;
+}
+
+message RevokeCardRequest {
+  string card_uuid = 1;
+  int32 reason = 2;
+}
+
+message EnrollmentToken {
+  string id = 1;
+  string card_uuid = 2;
+  repeated string slots = 3;
+  bool escrow_9d = 4;
+  bool issue_cvc = 5;
+  bool include_facial = 6;
+  bool include_fingerprints = 7;
+  string expires_at = 8;
+  string used_at = 9;
+  string revoked_at = 10;
+  string created_at = 11;
+}
+
+message CreateEnrollmentTokenRequest {
+  string card_uuid = 1;
+  repeated string slots = 2; // default ["9a","9c","9d","9e"]
+  bool escrow_9d = 3;
+  bool issue_cvc = 4;
+  bool include_facial = 5;
+  bool include_fingerprints = 6;
+  int32 ttl_minutes = 7; // default 30
+}
+
+message CreateEnrollmentTokenResponse {
+  EnrollmentToken token = 1;
+  string secret = 2; // returned only once
+}
+
+message ListEnrollmentTokensResponse {
+  repeated EnrollmentToken tokens = 1;
+}
+
+message EscrowedKey {
+  string id = 1;
+  string card_uuid = 2;
+  string cardholder_id = 3;
+  string slot = 4;
+  string cert_serial = 5;
+  string algorithm = 6;
+  string created_at = 7;
+  string recovered_at = 8;
+}
+
+message ListEscrowedKeysRequest {
+  string cardholder_id = 1;
+  string card_uuid = 2;
+}
+
+message ListEscrowedKeysResponse {
+  repeated EscrowedKey keys = 1;
+}
+
+// ---------------------------------------------------------------------------
+// EnrollmentService (authenticated via one-time enrollment token)
+// ---------------------------------------------------------------------------
+service EnrollmentService {
+  rpc GetEnrollment(EnrollmentTokenRequest) returns (EnrollmentPlan);
+  rpc SubmitPublicKeys(SubmitPublicKeysRequest) returns (IssuedArtifacts);
+  rpc CompleteEnrollment(CompleteEnrollmentRequest) returns (CompleteEnrollmentResponse);
+  rpc RecoverKey(RecoverKeyRequest) returns (RecoverKeyResponse);
+}
+
+message EnrollmentTokenRequest {
+  string token = 1;
+}
+
+message EnrollmentPlan {
+  Card card = 1;
+  Cardholder cardholder = 2;
+  repeated string slots = 3;
+  bool escrow_9d = 4;
+  bool issue_cvc = 5;
+  bool include_facial = 6;
+  bool include_fingerprints = 7;
+  string key_algorithm = 8; // e.g. "eccp256"
+  int32 max_object_size = 9;
+}
+
+message SlotPublicKey {
+  string slot = 1;          // "9a", "9c", "9d", "9e"
+  bytes spki_der = 2;       // PKIX SubjectPublicKeyInfo DER
+  bytes attestation_der = 3; // optional card attestation cert
+}
+
+message SubmitPublicKeysRequest {
+  string token = 1;
+  repeated SlotPublicKey keys = 2;
+  bytes sm_spki_der = 3;    // optional secure messaging public key for CVC
+  int32 max_object_size = 4;
+}
+
+message IssuedSlot {
+  string slot = 1;
+  bytes cert_der = 2;
+  string serial = 3;
+  bytes private_key_pkcs8_der = 4; // populated only for escrowed 9D
+}
+
+message IssuedArtifacts {
+  repeated IssuedSlot slots = 1;
+  bytes chuid_der = 2;
+  bytes ccc_der = 3;
+  bytes discovery_der = 4;
+  bytes printed_info_der = 5;
+  bytes facial_image_der = 6;
+  bytes fingerprints_der = 7;
+  bytes cvc_der = 8;
+}
+
+message ObjectDigest {
+  uint32 tag = 1;
+  bytes data = 2; // raw PIV container value to hash into SecurityObject
+}
+
+message CompleteEnrollmentRequest {
+  string token = 1;
+  repeated ObjectDigest objects = 2;
+}
+
+message CompleteEnrollmentResponse {
+  bytes security_object_der = 1;
+  Card card = 2;
+}
+
+message RecoverKeyRequest {
+  string key_id = 1;
+  string passphrase = 2; // CA/KRA passphrase if required
+}
+
+message RecoverKeyResponse {
+  string slot = 1;
+  string cert_serial = 2;
+  bytes cert_der = 3;
+  bytes private_key_pkcs8_der = 4;
+}
+
+// ---------------------------------------------------------------------------
+// CertificateService
+// ---------------------------------------------------------------------------
+service CertificateService {
+  rpc ListCertificates(ListCertificatesRequest) returns (ListCertificatesResponse);
+  rpc GetCertificate(SerialRequest) returns (Certificate);
+  rpc RevokeCertificate(RevokeCertificateRequest) returns (Certificate);
+  rpc IssueCSR(IssueCSRRequest) returns (Certificate);
+}
+
+message SerialRequest {
+  string serial = 1;
+}
+
+message ListCertificatesRequest {
+  string card_uuid = 1;
+  string kind = 2;
+  bool include_revoked = 3;
+}
+
+message Certificate {
+  string serial = 1;
+  string issuer = 2;
+  string kind = 3;
+  string subject = 4;
+  string card_uuid = 5;
+  string cardholder_id = 6;
+  string sha256_fingerprint = 7;
+  string not_before = 8;
+  string not_after = 9;
+  string revoked_at = 10;
+  int32 revocation_reason = 11;
+  string cert_pem = 12;
+  string created_at = 13;
+}
+
+message ListCertificatesResponse {
+  repeated Certificate certificates = 1;
+}
+
+message RevokeCertificateRequest {
+  string serial = 1;
+  int32 reason = 2;
+}
+
+message IssueCSRRequest {
+  string csr_pem = 1;
+  string kind = 2; // "tls-server", "tls-client", "smime"
+  int32 validity_days = 3;
+}
+
+// ---------------------------------------------------------------------------
+// AuditService
+// ---------------------------------------------------------------------------
+service AuditService {
+  rpc ListAuditLogs(ListAuditLogsRequest) returns (ListAuditLogsResponse);
+}
+
+message ListAuditLogsRequest {
+  int32 limit = 1;
+  int32 offset = 2;
+}
+
+message AuditLog {
+  int64 id = 1;
+  string actor = 2;
+  string action = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string detail = 6;
+  string created_at = 7;
+}
+
+message ListAuditLogsResponse {
+  repeated AuditLog logs = 1;
+}

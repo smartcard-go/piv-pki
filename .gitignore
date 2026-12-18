@@ -16,4 +16,16 @@ go.work.sum
 
 # go build ./cmd/piv-pki, run from the repository or its own directory
 /piv-pki
+/piv-pki-server
 /cmd/piv-pki/piv-pki
+/cmd/piv-pki-server/piv-pki-server
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+
+# Web frontend build cache (web/build is kept so `go install` and Go-only CI/COPR work)
+web/node_modules/
+web/.svelte-kit/
+

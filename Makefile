@@ -1,9 +1,19 @@
 OSES := darwin linux windows
 
-.PHONY: generate vet test cover vuln licenses notices lint tidy release
+.PHONY: generate web build vet test cover vuln licenses notices lint tidy release
 
 generate:
 	go generate ./...
+	sqlc generate -f sqlc.yaml
+	buf generate proto --template buf.gen.yaml
+
+web:
+	pnpm --dir web install --frozen-lockfile
+	pnpm --dir web build
+
+build:
+	CGO_ENABLED=0 go build -o piv-pki ./cmd/piv-pki
+	CGO_ENABLED=0 go build -o piv-pki-server ./cmd/piv-pki-server
 
 # vet each platform the module is used on, as its callers' builds will.
 vet:
