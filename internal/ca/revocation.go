@@ -15,9 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ocsp"
+
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
-	"golang.org/x/crypto/ocsp"
 )
 
 // RotateOCSPResponder generates a fresh delegated OCSP responder certificate
@@ -90,17 +91,17 @@ func (e *Engine) regenerateAllCRLsLocked(ctx context.Context, now time.Time) err
 		if la.signer == nil || la.cert == nil {
 			continue
 		}
-		if _, err := e.buildCRLLocked(ctx, la, false, now); err != nil {
+		if err := e.buildCRLLocked(ctx, la, false, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta bool, now time.Time) (sqlcgen.Crl, error) {
+func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta bool, now time.Time) error {
 	revoked, err := e.q.ListRevokedByIssuer(ctx, la.row.Name)
 	if err != nil {
-		return sqlcgen.Crl{}, err
+		return err
 	}
 	var baseNum int64
 	var since time.Time
@@ -114,7 +115,8 @@ func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta 
 		}
 	}
 	var entries []x509.RevocationListEntry
-	for _, r := range revoked {
+	for i := range revoked {
+		r := &revoked[i]
 		rt, err := time.Parse(time.RFC3339, r.RevokedAt.String)
 		if err != nil {
 			continue
@@ -135,27 +137,24 @@ func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta 
 	nextNum := la.row.CrlNumber + 1
 	validFor := e.cfg.crlValidity()
 	if delta {
-		validFor = validFor / 2
-		if validFor < time.Hour {
-			validFor = time.Hour
-		}
+		validFor = max(validFor/2, time.Hour)
 	}
 	der, err := e.cfg.BuildCRL(la.row.Name, la.cert, la.signer, nextNum, baseNum, entries, now, validFor)
 	if err != nil {
-		return sqlcgen.Crl{}, err
+		return err
 	}
 	if err := e.q.UpdateAuthorityCRLNumber(ctx, sqlcgen.UpdateAuthorityCRLNumberParams{
 		CrlNumber: nextNum,
 		Name:      la.row.Name,
 	}); err != nil {
-		return sqlcgen.Crl{}, err
+		return err
 	}
 	la.row.CrlNumber = nextNum
 	var baseNull sql.NullInt64
 	if delta {
 		baseNull = sql.NullInt64{Int64: baseNum, Valid: true}
 	}
-	row := sqlcgen.Crl{
+	return e.q.InsertCRL(ctx, sqlcgen.InsertCRLParams{
 		Issuer:        la.row.Name,
 		CrlNumber:     nextNum,
 		IsDelta:       boolInt(delta),
@@ -164,20 +163,7 @@ func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta 
 		ThisUpdate:    now.Format(time.RFC3339),
 		NextUpdate:    now.Add(validFor).Format(time.RFC3339),
 		CreatedAt:     now.Format(time.RFC3339),
-	}
-	if err := e.q.InsertCRL(ctx, sqlcgen.InsertCRLParams{
-		Issuer:        row.Issuer,
-		CrlNumber:     row.CrlNumber,
-		IsDelta:       row.IsDelta,
-		BaseCrlNumber: row.BaseCrlNumber,
-		Der:           row.Der,
-		ThisUpdate:    row.ThisUpdate,
-		NextUpdate:    row.NextUpdate,
-		CreatedAt:     row.CreatedAt,
-	}); err != nil {
-		return sqlcgen.Crl{}, err
-	}
-	return row, nil
+	})
 }
 
 // LatestCRL returns the latest full or delta CRL for issuerName.
@@ -201,7 +187,7 @@ func (e *Engine) ListCRLs(ctx context.Context) ([]sqlcgen.Crl, error) {
 func (e *Engine) AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error) {
 	req, err := ocsp.ParseRequest(reqDER)
 	if err != nil {
-		return ocsp.MalformedRequestErrorResponse, nil
+		return ocsp.MalformedRequestErrorResponse, nil //nolint:nilerr // RFC 6960 returns malformedRequest as an OCSP response body
 	}
 	e.mu.RLock()
 	if !e.unlocked || e.cfg == nil {
@@ -238,7 +224,7 @@ func (e *Engine) AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error) 
 	case errors.Is(err, sql.ErrNoRows):
 		tmpl.Status = ocsp.Unknown
 	case err != nil:
-		return ocsp.InternalErrorErrorResponse, nil
+		return ocsp.InternalErrorErrorResponse, nil //nolint:nilerr // RFC 6960 returns internalError as an OCSP response body
 	case rec.Issuer != issLA.row.Name:
 		tmpl.Status = ocsp.Unknown
 	case rec.RevokedAt.Valid:
@@ -269,8 +255,8 @@ func (e *Engine) RevokeCertificate(ctx context.Context, serial string, reason in
 	e.mu.Lock()
 	if e.unlocked {
 		if la := e.authorities[rec.Issuer]; la != nil && la.signer != nil {
-			_, _ = e.buildCRLLocked(ctx, la, true, now)
-			_, _ = e.buildCRLLocked(ctx, la, false, now)
+			_ = e.buildCRLLocked(ctx, la, true, now)
+			_ = e.buildCRLLocked(ctx, la, false, now)
 		}
 	}
 	e.mu.Unlock()

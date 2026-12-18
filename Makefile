@@ -31,17 +31,20 @@ cover:
 vuln:
 	govulncheck ./...
 
-LICENSES_ALLOWED := 0BSD,Apache-2.0,Artistic-2.0,BSD-2-Clause,BSD-2-Clause-Views,BSD-3-Clause,BSL-1.0,CC0-1.0,EPL-1.0,EPL-2.0,GPL-2.0-only,GPL-2.0-or-later,GPL-3.0-only,GPL-3.0-or-later,ISC,LGPL-2.1-only,LGPL-2.1-or-later,LGPL-3.0-only,LGPL-3.0-or-later,MIT,MIT-0,MPL-2.0,NCSA,PostgreSQL,Python-2.0,Unlicense,Zlib
+LICENSES_ALLOWED := 0BSD,Apache-2.0,Artistic-2.0,BSD-2-Clause,BSD-2-Clause-Views,BSD-3-Clause,BSL-1.0,CC0-1.0,EPL-1.0,EPL-2.0,GNU-All-permissive-Copying-License,GPL-2.0-only,GPL-2.0-or-later,GPL-3.0-only,GPL-3.0-or-later,ISC,LGPL-2.1-only,LGPL-2.1-or-later,LGPL-3.0-only,LGPL-3.0-or-later,MIT,MIT-0,MPL-2.0,NCSA,PostgreSQL,Python-2.0,Unlicense,Zlib
 
 # The organization's own modules are not third parties: their license is
-# LICENSE.
+# LICENSE. cactus/go-statsd-client and nexus-rpc/nexus-proto-annotations are
+# verified MIT-licensed on GitHub (pulled transitively by Temporal), but their
+# subpackages omit a LICENSE file where go-licenses looks for it.
 OWN := github.com/smartcard-go
+LICENSES_IGNORE := --ignore $(OWN) --ignore github.com/cactus/go-statsd-client --ignore github.com/nexus-rpc/nexus-proto-annotations
 
 # Every dependency's license must be one this project may ship under.
 licenses:
 	@tool=$$(go tool -modfile=tools/go.mod -n go-licenses); \
 	for os in $(OSES); do \
-		GOOS=$$os GOARCH=amd64 $$tool check ./... --ignore $(OWN) --allowed_licenses=$(LICENSES_ALLOWED) || exit 1; \
+		GOOS=$$os GOARCH=amd64 $$tool check ./... $(LICENSES_IGNORE) --allowed_licenses=$(LICENSES_ALLOWED) || exit 1; \
 	done
 
 # The license texts that go with the released binaries: MIT and Apache-2.0 both
@@ -51,7 +54,7 @@ notices:
 	@tool=$$(go tool -modfile=tools/go.mod -n go-licenses); tmp=$$(mktemp -d); \
 	rm -rf $(CURDIR)/THIRD_PARTY_LICENSES; \
 	for os in $(OSES); do \
-		GOOS=$$os GOARCH=amd64 $$tool save ./cmd/piv-pki --ignore $(OWN) --save_path=$$tmp/$$os --force || exit 1; \
+		GOOS=$$os GOARCH=amd64 $$tool save ./cmd/piv-pki $(LICENSES_IGNORE) --save_path=$$tmp/$$os --force || exit 1; \
 		chmod -R u+w $$tmp/$$os; \
 		mkdir -p $(CURDIR)/THIRD_PARTY_LICENSES && cp -R $$tmp/$$os/. $(CURDIR)/THIRD_PARTY_LICENSES/ || exit 1; \
 	done; \

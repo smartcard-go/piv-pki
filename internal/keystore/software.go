@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/awnumar/memguard"
+
 	"github.com/smartcard-go/piv-pki/internal/pkcs8"
 )
 
@@ -99,7 +100,7 @@ func (s *Software) Wrap(key crypto.Signer) ([]byte, error) {
 }
 
 // WrapWith encrypts key with an explicit passphrase.
-func (s *Software) WrapWith(key crypto.Signer, passphrase []byte) ([]byte, error) {
+func (*Software) WrapWith(key crypto.Signer, passphrase []byte) ([]byte, error) {
 	return pkcs8.Encrypt(key, passphrase)
 }
 
@@ -120,7 +121,7 @@ func (s *Software) Unwrap(wrapped []byte) (crypto.Signer, error) {
 }
 
 // UnwrapWith decrypts wrapped with an explicit passphrase.
-func (s *Software) UnwrapWith(wrapped, passphrase []byte) (crypto.Signer, error) {
+func (*Software) UnwrapWith(wrapped, passphrase []byte) (crypto.Signer, error) {
 	return pkcs8.Decrypt(wrapped, passphrase)
 }
 

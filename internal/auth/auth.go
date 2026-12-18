@@ -20,9 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/scrypt"
+
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 )
 
 const (
@@ -167,7 +168,10 @@ func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, er
 		if err != nil {
 			return false, err
 		}
-		got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
+		if len(want) == 0 || len(want) > 1024 {
+			return false, errors.New("corrupt argon2id key length")
+		}
+		got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want))) //nolint:gosec // bounded to 1..1024 above
 		return subtle.ConstantTimeCompare(got, want) == 1, nil
 	case len(parts) == 3 && parts[0] == "scrypt":
 		salt, err := hex.DecodeString(parts[1])
@@ -253,54 +257,57 @@ func (m *Manager) CreateAPIToken(ctx context.Context, id, name string, expiresIn
 // or mTLS fingerprint) and returns (subject, true) if authenticated.
 func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (string, bool) {
 	now := time.Now().UTC()
-
-	// 1. Authorization: Bearer <token>
-	if hdr := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(hdr), "bearer ") {
-		tok := strings.TrimSpace(hdr[7:])
-		if tok != "" {
-			if rec, err := m.q.GetAPITokenByHash(ctx, HashToken(tok)); err == nil {
-				if rec.ExpiresAt.Valid {
-					if t, err := time.Parse(time.RFC3339, rec.ExpiresAt.String); err == nil && now.After(t) {
-						return "", false
-					}
-				}
-				_ = m.q.TouchAPIToken(ctx, sqlcgen.TouchAPITokenParams{
-					LastUsedAt: sql.NullString{String: now.Format(time.RFC3339), Valid: true},
-					ID:         rec.ID,
-				})
-				return "token:" + rec.Name, true
-			}
-			// Also allow session tokens as Bearer.
-			if subj, ok := m.checkSession(ctx, tok, now); ok {
-				return subj, true
-			}
-		}
+	if subj, ok := m.authenticateBearer(ctx, r.Header.Get("Authorization"), now); ok {
+		return subj, true
 	}
-
-	// 2. Session cookie
 	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
 		if subj, ok := m.checkSession(ctx, c.Value, now); ok {
 			return subj, true
 		}
 	}
+	return m.authenticateMTLS(r)
+}
 
-	// 3. Optional mTLS client cert fingerprint
-	if len(m.allowed) > 0 {
-		if m.header != "" {
-			fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.Header.Get(m.header)), ":", ""))
-			if m.allowed[fp] {
-				return "mtls:" + fp[:12], true
+func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.Time) (string, bool) {
+	if len(hdr) <= 7 || !strings.EqualFold(hdr[:7], "bearer ") {
+		return "", false
+	}
+	tok := strings.TrimSpace(hdr[7:])
+	if tok == "" {
+		return "", false
+	}
+	if rec, err := m.q.GetAPITokenByHash(ctx, HashToken(tok)); err == nil {
+		if rec.ExpiresAt.Valid {
+			if t, err := time.Parse(time.RFC3339, rec.ExpiresAt.String); err == nil && now.After(t) {
+				return "", false
 			}
 		}
-		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
-			sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
-			fp := strings.ToUpper(hex.EncodeToString(sum[:]))
-			if m.allowed[fp] {
-				return "mtls:" + r.TLS.PeerCertificates[0].Subject.CommonName, true
-			}
+		_ = m.q.TouchAPIToken(ctx, sqlcgen.TouchAPITokenParams{
+			LastUsedAt: sql.NullString{String: now.Format(time.RFC3339), Valid: true},
+			ID:         rec.ID,
+		})
+		return "token:" + rec.Name, true
+	}
+	return m.checkSession(ctx, tok, now)
+}
+
+func (m *Manager) authenticateMTLS(r *http.Request) (string, bool) {
+	if len(m.allowed) == 0 {
+		return "", false
+	}
+	if m.header != "" {
+		fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.Header.Get(m.header)), ":", ""))
+		if m.allowed[fp] && len(fp) >= 12 {
+			return "mtls:" + fp[:12], true
 		}
 	}
-
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+		fp := strings.ToUpper(hex.EncodeToString(sum[:]))
+		if m.allowed[fp] {
+			return "mtls:" + r.TLS.PeerCertificates[0].Subject.CommonName, true
+		}
+	}
 	return "", false
 }
 
@@ -336,7 +343,7 @@ func randomToken(n int) (string, error) {
 
 // SessionCookieHeader builds a Set-Cookie header value for raw.
 func SessionCookieHeader(raw string, secure bool, maxAge int) string {
-	c := &http.Cookie{
+	c := &http.Cookie{ //nolint:gosec // Secure is true on TLS and X-Forwarded-Proto: https; HTTP allowed on loopback
 		Name:     SessionCookieName,
 		Value:    raw,
 		Path:     "/",

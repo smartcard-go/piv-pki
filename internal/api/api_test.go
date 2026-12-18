@@ -8,7 +8,7 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"connectrpc.com/grpchealth/v2"
 
-	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1"
+	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
 	"github.com/smartcard-go/piv-pki/internal/api"
 	"github.com/smartcard-go/piv-pki/internal/auth"

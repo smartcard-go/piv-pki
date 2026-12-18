@@ -8,6 +8,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -22,11 +24,12 @@ import (
 	"github.com/smartcard-go/iso7816/tlv"
 	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/piv"
+	"github.com/spf13/cobra"
+
 	pki "github.com/smartcard-go/piv-pki"
-	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1"
+	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
 	"github.com/smartcard-go/piv-pki/internal/pkcs8"
-	"github.com/spf13/cobra"
 )
 
 func (a *App) serverURL() (string, error) {
@@ -76,7 +79,7 @@ func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {
 	return connect.NewClient(tr, interceptors...), nil
 }
 
-func (a *App) runRemoteEnroll(ctx context.Context, cmd *cobra.Command, token string, maxObjSize int, adminAlgStr string, outEscrow string) error {
+func (a *App) runRemoteEnroll(ctx context.Context, cmd *cobra.Command, token string, maxObjSize int, adminAlgStr, outEscrow string) error {
 	cc, err := a.rpcClient(false)
 	if err != nil {
 		return err
@@ -118,167 +121,208 @@ func (a *App) runRemoteEnroll(ctx context.Context, cmd *cobra.Command, token str
 	}
 
 	return a.withCard(ctx, func(reader pcsc.Reader, card *piv.Card) error {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Using reader: %s\n", reader)
+		stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+		_, _ = fmt.Fprintf(stdout, "Using reader: %s\n", reader)
 		if err := authenticateAdmin(ctx, card, adminKey, adminAlg); err != nil {
 			return fmt.Errorf("authenticate admin: %w", err)
 		}
 
-		// 1. Generate asymmetric keys on-card (except escrowed 9D which server generates).
-		var pubKeys []*v1.SlotPublicKey
-		for _, slotName := range plan.GetSlots() {
-			sl, err := parseCLISlot(slotName)
-			if err != nil {
-				return err
-			}
-			if sl == piv.SlotKeyManagement && plan.GetEscrow_9D() {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  slot %s: will be generated & escrowed by CA\n", slotName)
-				continue
-			}
-			k, err := card.GenerateKey(ctx, sl, keyAlg)
-			if err != nil {
-				return fmt.Errorf("generate key in slot %s: %w", slotName, err)
-			}
-			spki, err := x509.MarshalPKIXPublicKey(k.Public())
-			if err != nil {
-				return err
-			}
-			pubKeys = append(pubKeys, &v1.SlotPublicKey{Slot: slotName, SpkiDer: spki})
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  slot %s: generated %s key\n", slotName, plan.GetKeyAlgorithm())
+		pubKeys, smSPKI, err := generateCardKeys(ctx, card, plan, keyAlg, stdout, stderr)
+		if err != nil {
+			return err
 		}
 
-		// 1b. Optional Secure Messaging key for CVC.
-		var smSPKI []byte
-		if plan.GetIssueCvc() {
-			smPub, err := card.GenerateSecureMessagingKey(ctx, piv.ECCP256)
-			if err != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: generate SM key failed (skipping CVC): %v\n", err)
-			} else if der, err := x509.MarshalPKIXPublicKey(smPub); err == nil {
-				smSPKI = der
-			}
-		}
-
-		// 2. Submit public keys to CA server and receive signed certificates & objects.
 		art, err := ec.SubmitPublicKeys(ctx, &v1.SubmitPublicKeysRequest{
 			Token:         token,
 			Keys:          pubKeys,
 			SmSpkiDer:     smSPKI,
-			MaxObjectSize: int32(maxObjSize),
+			MaxObjectSize: clampInt32(maxObjSize),
 		})
 		if err != nil {
 			return fmt.Errorf("submit public keys: %w", err)
 		}
 
-		// 3. Write certificates to card slots.
-		for _, slArt := range art.GetSlots() {
-			sl, err := parseCLISlot(slArt.GetSlot())
-			if err != nil {
-				return err
-			}
-			cert, err := x509.ParseCertificate(slArt.GetCertDer())
-			if err != nil {
-				return err
-			}
-			if len(slArt.GetPrivateKeyPkcs8Der()) > 0 {
-				if outEscrow != "" {
-					p := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: slArt.GetPrivateKeyPkcs8Der()})
-					if err := os.WriteFile(outEscrow, p, 0o600); err != nil {
-						return fmt.Errorf("write escrowed key: %w", err)
-					}
-					clear(p)
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  slot %s: wrote escrowed PKCS#8 key to %s (import via vendor tool)\n", slArt.GetSlot(), outEscrow)
-				} else {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: slot %s was escrowed on the server; recover later with `piv-pki recover` (standard SP 800-73-5 omits private-key import)\n", slArt.GetSlot())
-				}
-			}
-			if err := card.PutCertificate(ctx, sl, cert); err != nil {
-				return fmt.Errorf("write cert to slot %s: %w", slArt.GetSlot(), err)
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  slot %s: wrote certificate (serial %s)\n", slArt.GetSlot(), slArt.GetSerial())
-		}
-
-		// 4. Write PIV data objects.
-		writtenTags := []tlv.Tag{}
-		putRaw := func(tag tlv.Tag, data []byte, label string) error {
-			if len(data) == 0 {
-				return nil
-			}
-			if err := card.PutObject(ctx, tag, data); err != nil {
-				return fmt.Errorf("write %s (%X): %w", label, uint32(tag), err)
-			}
-			writtenTags = append(writtenTags, tag)
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  object %s: written (%d bytes)\n", label, len(data))
-			return nil
-		}
-		if err := putRaw(piv.ObjectCapability, art.GetCccDer(), "CCC"); err != nil {
+		if err := writeIssuedSlots(ctx, card, art.GetSlots(), outEscrow, stdout, stderr); err != nil {
 			return err
 		}
-		if err := putRaw(piv.ObjectCHUID, art.GetChuidDer(), "CHUID"); err != nil {
-			return err
-		}
-		if err := putRaw(piv.ObjectPrintedInformation, art.GetPrintedInfoDer(), "PrintedInformation"); err != nil {
-			return err
-		}
-		if err := putRaw(piv.ObjectFacialImage, art.GetFacialImageDer(), "FacialImage"); err != nil {
-			return err
-		}
-		if err := putRaw(piv.ObjectFingerprints, art.GetFingerprintsDer(), "Fingerprints"); err != nil {
-			return err
-		}
-		if len(art.GetDiscoveryDer()) > 0 {
-			if err := card.PutObject(ctx, piv.ObjectDiscovery, art.GetDiscoveryDer()); err != nil && !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: write Discovery object: %v\n", err)
-			}
-		}
-		if len(art.GetCvcDer()) > 0 {
-			if cvcTag, ok := piv.SlotSecureMessaging.CertificateObject(); ok {
-				if err := card.PutObject(ctx, cvcTag, art.GetCvcDer()); err != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: write CVC: %v\n", err)
-				} else {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  object CVC: written (%d bytes)\n", len(art.GetCvcDer()))
-				}
-			}
-		}
-
-		// 5. Verify PIN and read back written objects to sign SecurityObject (EF.SO).
-		ref, err := card.PrimaryPIN(ctx)
+		writtenTags, err := writeCardObjects(ctx, card, art, stdout, stderr)
 		if err != nil {
 			return err
 		}
-		pin, err := pinSrc(ref)
-		if err != nil {
-			return err
-		}
-		err = card.VerifyPIN(ctx, ref, pin)
-		clear(pin)
-		if err != nil {
-			return fmt.Errorf("verify PIN: %w", err)
-		}
-
-		var digests []*v1.ObjectDigest
-		for _, tag := range writtenTags {
-			val, err := card.Object(ctx, tag)
-			if err != nil {
-				return fmt.Errorf("read back object %X: %w", uint32(tag), err)
-			}
-			digests = append(digests, &v1.ObjectDigest{Tag: uint32(tag), Data: val})
-		}
-		if disc, err := card.Object(ctx, piv.ObjectDiscovery); err == nil {
-			digests = append(digests, &v1.ObjectDigest{Tag: uint32(piv.ObjectDiscovery), Data: disc})
-		}
-
-		done, err := ec.CompleteEnrollment(ctx, &v1.CompleteEnrollmentRequest{
-			Token:   token,
-			Objects: digests,
-		})
-		if err != nil {
-			return fmt.Errorf("complete enrollment: %w", err)
-		}
-		if err := card.PutObject(ctx, piv.ObjectSecurityObject, done.GetSecurityObjectDer()); err != nil {
-			return fmt.Errorf("write SecurityObject: %w", err)
-		}
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Enrollment complete! Card %s is now active.\n", done.GetCard().GetCardUuid())
-		return nil
+		return finalizeSecurityObject(ctx, card, ec, token, pinSrc, writtenTags, stdout)
 	})
+}
+
+func clampInt32(v int) int32 {
+	if v > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if v < 0 {
+		return 0
+	}
+	return int32(v)
+}
+
+func generateCardKeys(ctx context.Context, card *piv.Card, plan *v1.EnrollmentPlan, keyAlg piv.Algorithm, stdout, stderr io.Writer) ([]*v1.SlotPublicKey, []byte, error) {
+	var pubKeys []*v1.SlotPublicKey
+	for _, slotName := range plan.GetSlots() {
+		sl, err := parseCLISlot(slotName)
+		if err != nil {
+			return nil, nil, err
+		}
+		if sl == piv.SlotKeyManagement && plan.GetEscrow_9D() {
+			_, _ = fmt.Fprintf(stdout, "  slot %s: will be generated & escrowed by CA\n", slotName)
+			continue
+		}
+		k, err := card.GenerateKey(ctx, sl, keyAlg)
+		if err != nil {
+			return nil, nil, fmt.Errorf("generate key in slot %s: %w", slotName, err)
+		}
+		spki, err := x509.MarshalPKIXPublicKey(k.Public())
+		if err != nil {
+			return nil, nil, err
+		}
+		pubKeys = append(pubKeys, &v1.SlotPublicKey{Slot: slotName, SpkiDer: spki})
+		_, _ = fmt.Fprintf(stdout, "  slot %s: generated %s key\n", slotName, plan.GetKeyAlgorithm())
+	}
+
+	var smSPKI []byte
+	if plan.GetIssueCvc() {
+		smPub, err := card.GenerateSecureMessagingKey(ctx, piv.ECCP256)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "warning: generate SM key failed (skipping CVC): %v\n", err)
+		} else if der, err := x509.MarshalPKIXPublicKey(smPub); err == nil {
+			smSPKI = der
+		}
+	}
+	return pubKeys, smSPKI, nil
+}
+
+func writeIssuedSlots(ctx context.Context, card *piv.Card, slots []*v1.IssuedSlot, outEscrow string, stdout, stderr io.Writer) error {
+	for _, slArt := range slots {
+		sl, err := parseCLISlot(slArt.GetSlot())
+		if err != nil {
+			return err
+		}
+		cert, err := x509.ParseCertificate(slArt.GetCertDer())
+		if err != nil {
+			return err
+		}
+		if err := handleEscrowedKey(slArt, outEscrow, stdout, stderr); err != nil {
+			return err
+		}
+		if err := card.PutCertificate(ctx, sl, cert); err != nil {
+			return fmt.Errorf("write cert to slot %s: %w", slArt.GetSlot(), err)
+		}
+		_, _ = fmt.Fprintf(stdout, "  slot %s: wrote certificate (serial %s)\n", slArt.GetSlot(), slArt.GetSerial())
+	}
+	return nil
+}
+
+func handleEscrowedKey(slArt *v1.IssuedSlot, outEscrow string, stdout, stderr io.Writer) error {
+	if len(slArt.GetPrivateKeyPkcs8Der()) == 0 {
+		return nil
+	}
+	if outEscrow == "" {
+		_, _ = fmt.Fprintf(stderr, "note: slot %s was escrowed on the server; recover later with `piv-pki recover` (standard SP 800-73-5 omits private-key import)\n", slArt.GetSlot())
+		return nil
+	}
+	p := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: slArt.GetPrivateKeyPkcs8Der()})
+	defer clear(p)
+	if err := os.WriteFile(outEscrow, p, 0o600); err != nil {
+		return fmt.Errorf("write escrowed key: %w", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "  slot %s: wrote escrowed PKCS#8 key to %s (import via vendor tool)\n", slArt.GetSlot(), outEscrow)
+	return nil
+}
+
+func writeCardObjects(ctx context.Context, card *piv.Card, art *v1.IssuedArtifacts, stdout, stderr io.Writer) ([]tlv.Tag, error) {
+	items := []struct {
+		tag   tlv.Tag
+		data  []byte
+		label string
+	}{
+		{piv.ObjectCapability, art.GetCccDer(), "CCC"},
+		{piv.ObjectCHUID, art.GetChuidDer(), "CHUID"},
+		{piv.ObjectPrintedInformation, art.GetPrintedInfoDer(), "PrintedInformation"},
+		{piv.ObjectFacialImage, art.GetFacialImageDer(), "FacialImage"},
+		{piv.ObjectFingerprints, art.GetFingerprintsDer(), "Fingerprints"},
+	}
+	var writtenTags []tlv.Tag
+	for _, it := range items {
+		if len(it.data) == 0 {
+			continue
+		}
+		if err := card.PutObject(ctx, it.tag, it.data); err != nil {
+			return nil, fmt.Errorf("write %s (%X): %w", it.label, uint32(it.tag), err)
+		}
+		writtenTags = append(writtenTags, it.tag)
+		_, _ = fmt.Fprintf(stdout, "  object %s: written (%d bytes)\n", it.label, len(it.data))
+	}
+	if len(art.GetDiscoveryDer()) > 0 {
+		if err := card.PutObject(ctx, piv.ObjectDiscovery, art.GetDiscoveryDer()); err != nil && !errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+			_, _ = fmt.Fprintf(stderr, "warning: write Discovery object: %v\n", err)
+		}
+	}
+	if len(art.GetCvcDer()) > 0 {
+		if cvcTag, ok := piv.SlotSecureMessaging.CertificateObject(); ok {
+			if err := card.PutObject(ctx, cvcTag, art.GetCvcDer()); err != nil {
+				_, _ = fmt.Fprintf(stderr, "warning: write CVC: %v\n", err)
+			} else {
+				_, _ = fmt.Fprintf(stdout, "  object CVC: written (%d bytes)\n", len(art.GetCvcDer()))
+			}
+		}
+	}
+	return writtenTags, nil
+}
+
+func finalizeSecurityObject(
+	ctx context.Context,
+	card *piv.Card,
+	ec pivpkiv1connect.EnrollmentServiceClient,
+	token string,
+	pinSrc func(piv.Reference) ([]byte, error),
+	writtenTags []tlv.Tag,
+	stdout io.Writer,
+) error {
+	ref, err := card.PrimaryPIN(ctx)
+	if err != nil {
+		return err
+	}
+	pin, err := pinSrc(ref)
+	if err != nil {
+		return err
+	}
+	err = card.VerifyPIN(ctx, ref, pin)
+	clear(pin)
+	if err != nil {
+		return fmt.Errorf("verify PIN: %w", err)
+	}
+
+	digests := make([]*v1.ObjectDigest, 0, len(writtenTags)+1)
+	for _, tag := range writtenTags {
+		val, err := card.Object(ctx, tag)
+		if err != nil {
+			return fmt.Errorf("read back object %X: %w", uint32(tag), err)
+		}
+		digests = append(digests, &v1.ObjectDigest{Tag: uint32(tag), Data: val})
+	}
+	if disc, err := card.Object(ctx, piv.ObjectDiscovery); err == nil {
+		digests = append(digests, &v1.ObjectDigest{Tag: uint32(piv.ObjectDiscovery), Data: disc})
+	}
+
+	done, err := ec.CompleteEnrollment(ctx, &v1.CompleteEnrollmentRequest{
+		Token:   token,
+		Objects: digests,
+	})
+	if err != nil {
+		return fmt.Errorf("complete enrollment: %w", err)
+	}
+	if err := card.PutObject(ctx, piv.ObjectSecurityObject, done.GetSecurityObjectDer()); err != nil {
+		return fmt.Errorf("write SecurityObject: %w", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Enrollment complete! Card %s is now active.\n", done.GetCard().GetCardUuid())
+	return nil
 }
 
 func authenticateAdmin(ctx context.Context, card *piv.Card, key []byte, alg piv.Algorithm) error {
@@ -297,103 +341,114 @@ func authenticateAdmin(ctx context.Context, card *piv.Card, key []byte, alg piv.
 	}
 	var last error
 	for _, a := range algs {
-		if err := card.AuthenticateAdministrator(ctx, a, key); err == nil {
+		err := card.AuthenticateAdministrator(ctx, a, key)
+		if err == nil {
 			return nil
-		} else {
-			last = err
 		}
+		last = err
 	}
 	return last
 }
 
+type recoverOpts struct {
+	keyID       string
+	outKey      string
+	outCert     string
+	slotStr     string
+	installCert bool
+	adminAlgStr string
+}
+
 func (a *App) recoverCmd() *cobra.Command {
-	var (
-		keyID       string
-		outKey      string
-		outCert     string
-		slotStr     string
-		installCert bool
-		adminAlgStr string
-	)
+	var opts recoverOpts
 	cmd := &cobra.Command{
 		Use:   "recover",
 		Short: "recover an escrowed 9D key from piv-pki-server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if keyID == "" {
-				return clierr.Usage("--key-id is required")
-			}
-			cc, err := a.rpcClient(true)
-			if err != nil {
-				return err
-			}
-			ec := pivpkiv1connect.NewEnrollmentServiceClient(cc)
-			resp, err := ec.RecoverKey(cmd.Context(), &v1.RecoverKeyRequest{
-				KeyId:      keyID,
-				Passphrase: os.Getenv("PIV_PKI_PASSPHRASE"),
-			})
-			if err != nil {
-				return err
-			}
-			if outKey != "" {
-				p := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: resp.GetPrivateKeyPkcs8Der()})
-				if err := os.WriteFile(outKey, p, 0o600); err != nil {
-					clear(p)
-					return err
-				}
-				clear(p)
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Wrote private key (PKCS#8) to %s\n", outKey)
-			}
-			if outCert != "" {
-				p := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: resp.GetCertDer()})
-				if err := os.WriteFile(outCert, p, 0o644); err != nil {
-					return err
-				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Wrote certificate to %s\n", outCert)
-			}
-			if installCert {
-				v, err := strconv.ParseUint(strings.TrimPrefix(slotStr, "0x"), 16, 8)
-				if err != nil {
-					return clierr.Usage("invalid --slot %q", slotStr)
-				}
-				cert, err := x509.ParseCertificate(resp.GetCertDer())
-				if err != nil {
-					return err
-				}
-				adminHex, err := a.secret("PIV_ADMIN_KEY", "PIV Administration Key (hex): ")
-				if err != nil {
-					return err
-				}
-				defer clear(adminHex)
-				adminKey, err := hex.DecodeString(strings.TrimSpace(string(adminHex)))
-				if err != nil {
-					return clierr.Usage("PIV_ADMIN_KEY must be hex")
-				}
-				defer clear(adminKey)
-				var alg piv.Algorithm
-				if adminAlgStr != "" {
-					alg = administrationAlgorithms[strings.ToLower(adminAlgStr)]
-				}
-				if err := a.withCard(cmd.Context(), func(_ pcsc.Reader, card *piv.Card) error {
-					if err := authenticateAdmin(cmd.Context(), card, adminKey, alg); err != nil {
-						return err
-					}
-					return card.PutCertificate(cmd.Context(), piv.Slot(byte(v)), cert)
-				}); err != nil {
-					return err
-				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Installed certificate %s into slot %s\n", resp.GetCertSerial(), slotStr)
-			}
-			return nil
+			return a.runRecover(cmd, &opts)
 		},
 	}
-	cmd.Flags().StringVar(&keyID, "key-id", "", "escrowed key ID")
-	cmd.Flags().StringVar(&outKey, "out-key", "", "write recovered PKCS#8 private key PEM (mode 0600)")
-	cmd.Flags().StringVar(&outCert, "out-cert", "", "write certificate PEM")
-	cmd.Flags().StringVar(&slotStr, "slot", "82", "retired slot hex (82..95) when --install-cert is set")
-	cmd.Flags().BoolVar(&installCert, "install-cert", false, "write certificate to --slot on the inserted PIV card")
-	cmd.Flags().StringVar(&adminAlgStr, "admin-algorithm", "", "admin key algorithm")
+	cmd.Flags().StringVar(&opts.keyID, "key-id", "", "escrowed key ID")
+	cmd.Flags().StringVar(&opts.outKey, "out-key", "", "write recovered PKCS#8 private key PEM (mode 0600)")
+	cmd.Flags().StringVar(&opts.outCert, "out-cert", "", "write certificate PEM")
+	cmd.Flags().StringVar(&opts.slotStr, "slot", "82", "retired slot hex (82..95) when --install-cert is set")
+	cmd.Flags().BoolVar(&opts.installCert, "install-cert", false, "write certificate to --slot on the inserted PIV card")
+	cmd.Flags().StringVar(&opts.adminAlgStr, "admin-algorithm", "", "admin key algorithm")
 	return cmd
+}
+
+func (a *App) runRecover(cmd *cobra.Command, opts *recoverOpts) error {
+	if opts.keyID == "" {
+		return clierr.Usage("--key-id is required")
+	}
+	cc, err := a.rpcClient(true)
+	if err != nil {
+		return err
+	}
+	ec := pivpkiv1connect.NewEnrollmentServiceClient(cc)
+	resp, err := ec.RecoverKey(cmd.Context(), &v1.RecoverKeyRequest{
+		KeyId:      opts.keyID,
+		Passphrase: os.Getenv("PIV_PKI_PASSPHRASE"),
+	})
+	if err != nil {
+		return err
+	}
+	if opts.outKey != "" {
+		p := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: resp.GetPrivateKeyPkcs8Der()})
+		err := os.WriteFile(opts.outKey, p, 0o600)
+		clear(p)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Wrote private key (PKCS#8) to %s\n", opts.outKey)
+	}
+	if opts.outCert != "" {
+		p := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: resp.GetCertDer()})
+		if err := os.WriteFile(opts.outCert, p, 0o644); err != nil { //nolint:gosec // public certificate PEM
+			return err
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Wrote certificate to %s\n", opts.outCert)
+	}
+	if opts.installCert {
+		return a.installRecoveredCert(cmd, opts.slotStr, opts.adminAlgStr, resp.GetCertDer(), resp.GetCertSerial())
+	}
+	return nil
+}
+
+func (a *App) installRecoveredCert(cmd *cobra.Command, slotStr, adminAlgStr string, certDER []byte, serial string) error {
+	v, err := strconv.ParseUint(strings.TrimPrefix(slotStr, "0x"), 16, 8)
+	if err != nil {
+		return clierr.Usage("invalid --slot %q", slotStr)
+	}
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return err
+	}
+	adminHex, err := a.secret("PIV_ADMIN_KEY", "PIV Administration Key (hex): ")
+	if err != nil {
+		return err
+	}
+	defer clear(adminHex)
+	adminKey, err := hex.DecodeString(strings.TrimSpace(string(adminHex)))
+	if err != nil {
+		return clierr.Usage("PIV_ADMIN_KEY must be hex")
+	}
+	defer clear(adminKey)
+	var alg piv.Algorithm
+	if adminAlgStr != "" {
+		alg = administrationAlgorithms[strings.ToLower(adminAlgStr)]
+	}
+	if err := a.withCard(cmd.Context(), func(_ pcsc.Reader, card *piv.Card) error {
+		if err := authenticateAdmin(cmd.Context(), card, adminKey, alg); err != nil {
+			return err
+		}
+		return card.PutCertificate(cmd.Context(), piv.Slot(byte(v)), cert) //nolint:gosec // bitSize=8
+	}); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Installed certificate %s into slot %s\n", serial, slotStr)
+	return nil
 }
 
 func (a *App) rootCmd() *cobra.Command {
@@ -401,6 +456,11 @@ func (a *App) rootCmd() *cobra.Command {
 		Use:   "root",
 		Short: "offline air-gapped Root CA helpers",
 	}
+	root.AddCommand(a.rootInitCmd(), a.rootSignCSRCmd())
+	return root
+}
+
+func (a *App) rootInitCmd() *cobra.Command {
 	var (
 		org     string
 		country string
@@ -435,8 +495,7 @@ func (a *App) rootCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			now := time.Now().UTC()
-			tmpl, err := cfg.RootTemplate("root", now)
+			tmpl, err := cfg.RootTemplate("root", time.Now().UTC())
 			if err != nil {
 				return err
 			}
@@ -451,7 +510,7 @@ func (a *App) rootCmd() *cobra.Command {
 			if err := os.WriteFile(outKey, enc, 0o600); err != nil {
 				return err
 			}
-			if err := os.WriteFile(outCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o644); err != nil {
+			if err := os.WriteFile(outCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o644); err != nil { //nolint:gosec // public certificate PEM
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created offline Root CA:\n  cert: %s (serial %s)\n  key:  %s\n", outCert, pki.SerialHex(cert.SerialNumber), outKey)
@@ -464,7 +523,10 @@ func (a *App) rootCmd() *cobra.Command {
 	initC.Flags().StringVar(&profile, "profile", "piv-i", "piv or piv-i")
 	initC.Flags().StringVar(&outCert, "out-cert", "root.pem", "output certificate PEM path")
 	initC.Flags().StringVar(&outKey, "out-key", "root.key.pem", "output encrypted PKCS#8 key PEM path")
+	return initC
+}
 
+func (a *App) rootSignCSRCmd() *cobra.Command {
 	var (
 		rootCertPath string
 		rootKeyPath  string
@@ -534,7 +596,7 @@ func (a *App) rootCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(signedOut, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o644); err != nil {
+			if err := os.WriteFile(signedOut, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o644); err != nil { //nolint:gosec // public certificate PEM
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Signed Issuing CA certificate: %s (serial %s)\n", signedOut, pki.SerialHex(cert.SerialNumber))
@@ -546,9 +608,7 @@ func (a *App) rootCmd() *cobra.Command {
 	signC.Flags().StringVar(&csrPath, "csr", "issuing.csr.pem", "issuing CA CSR PEM")
 	signC.Flags().StringVar(&signedOut, "out", "issuing.pem", "output signed certificate PEM")
 	signC.Flags().IntVar(&days, "days", 3650, "validity in days")
-
-	root.AddCommand(initC, signC)
-	return root
+	return signC
 }
 
 func (a *App) statusCmd() *cobra.Command {

@@ -70,8 +70,9 @@ var forbiddenSecretKeys = slices.Concat(
 )
 
 func main() {
-	defer memguard.Purge()
-	os.Exit(cobrax.Main(newRootCmd(), os.Args[1:]))
+	code := cobrax.Main(newRootCmd(), os.Args[1:])
+	memguard.Purge()
+	os.Exit(code)
 }
 
 func newRootCmd() *cobra.Command {
@@ -138,9 +139,10 @@ func newRootCmd() *cobra.Command {
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
 			s.Row("Temporal mode", cfg.temporalMode)
-			if cfg.temporalMode == "external" {
+			switch cfg.temporalMode {
+			case "external":
 				s.Row("Temporal address", cfg.temporalAddress)
-			} else if cfg.temporalMode == "embedded" {
+			case "embedded":
 				s.Row("Temporal DB", cfg.resolvedTemporalDB())
 				s.Row("Temporal port", strconv.Itoa(cfg.temporalPort))
 			}
@@ -241,19 +243,66 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		MTLSAllowedHex: splitCSV(cfg.mtlsAllow),
 	})
 
-	if cfg.adminPassword != "" {
-		if configured, err := authMgr.IsConfigured(ctx); err == nil && !configured {
-			if err := authMgr.SetPassword(ctx, cfg.adminPassword); err != nil {
-				return fmt.Errorf("set initial admin password: %w", err)
+	if err := bootstrapAuthAndUnlock(ctx, cfg, engine, authMgr, log); err != nil {
+		return err
+	}
+	warnListenConfig(ctx, cfg, log)
+
+	runner, err := startWorkflowRunner(ctx, cfg, engine, log)
+	if err != nil {
+		return err
+	}
+	defer runner.Stop()
+
+	adminSrv := buildAdminServer(cfg, engine, authMgr)
+	errCh := make(chan error, 2)
+	go serveAdmin(ctx, adminSrv, cfg, log, errCh)
+
+	var pubSrv *http.Server
+	if cfg.publicAddr != "" {
+		pubSrv = &http.Server{
+			Addr:              cfg.publicAddr,
+			Handler:           public.NewHandler(engine),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
+			if err := pubSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("public server: %w", err)
 			}
-			log.Info("configured initial admin password")
+		}()
+	}
+
+	select {
+	case <-ctx.Done():
+		log.InfoContext(ctx, "shutting down")
+	case err := <-errCh:
+		stop()
+		return err
+	}
+
+	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_ = adminSrv.Shutdown(shutCtx)
+	if pubSrv != nil {
+		_ = pubSrv.Shutdown(shutCtx)
+	}
+	return nil
+}
+
+func bootstrapAuthAndUnlock(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) error {
+	if cfg.adminPassword != "" {
+		if err := authMgr.SetPasswordIfUnconfigured(ctx, cfg.adminPassword); err == nil {
+			log.InfoContext(ctx, "configured initial admin password")
+		} else if !errors.Is(err, auth.ErrAlreadyConfigured) {
+			return fmt.Errorf("set initial admin password: %w", err)
 		}
 	}
 
 	passphrase := os.Getenv("PIV_PKI_PASSPHRASE")
 	if passphrase == "" && cfg.passphraseFile != "" {
 		if info, statErr := os.Stat(cfg.passphraseFile); statErr == nil && info.Mode().Perm()&0o077 != 0 {
-			log.Warn("passphrase file is accessible by group or others; restrict with chmod 600", "path", cfg.passphraseFile, "mode", fmt.Sprintf("%04o", info.Mode().Perm()))
+			log.WarnContext(ctx, "passphrase file is accessible by group or others; restrict with chmod 600", "path", cfg.passphraseFile, "mode", fmt.Sprintf("%04o", info.Mode().Perm()))
 		}
 		b, err := os.ReadFile(cfg.passphraseFile)
 		if err != nil {
@@ -266,40 +315,41 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		if err := engine.Unlock(ctx, passphrase); err != nil {
 			return fmt.Errorf("unlock PKI: %w", err)
 		}
-		log.Info("unlocked PKI keys into memguard enclave")
+		log.InfoContext(ctx, "unlocked PKI keys into memguard enclave")
 	}
+	return nil
+}
 
-	if !isLoopbackAddr(cfg.listenAddr) {
-		if cfg.tlsCert == "" || cfg.tlsKey == "" {
-			log.Warn("admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.listenAddr)
-		}
-		if cfg.mtlsHeader != "" {
-			log.Warn("--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.listenAddr)
-		}
+func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) {
+	if isLoopbackAddr(cfg.listenAddr) {
+		return
 	}
+	if cfg.tlsCert == "" || cfg.tlsKey == "" {
+		log.WarnContext(ctx, "admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.listenAddr)
+	}
+	if cfg.mtlsHeader != "" {
+		log.WarnContext(ctx, "--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.listenAddr)
+	}
+}
 
-	var runner workflow.Runner
+func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, log *slog.Logger) (workflow.Runner, error) {
 	if strings.EqualFold(cfg.temporalMode, "off") {
-		runner = workflow.StartLocal(ctx, engine, cfg.maintainInterval, log)
-	} else {
-		runner, err = workflow.Start(ctx, workflow.Config{
-			Mode:             cfg.temporalMode,
-			Address:          cfg.temporalAddress,
-			Namespace:        cfg.temporalNamespace,
-			DBPath:           cfg.resolvedTemporalDB(),
-			FrontendPort:     cfg.temporalPort,
-			TLSCert:          cfg.temporalTLSCert,
-			TLSKey:           cfg.temporalTLSKey,
-			TLSCA:            cfg.temporalTLSCA,
-			MaintainInterval: cfg.maintainInterval,
-		}, engine, log)
-		if err != nil {
-			return err
-		}
+		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, log), nil
 	}
-	defer runner.Stop()
+	return workflow.Start(ctx, &workflow.Config{
+		Mode:             cfg.temporalMode,
+		Address:          cfg.temporalAddress,
+		Namespace:        cfg.temporalNamespace,
+		DBPath:           cfg.resolvedTemporalDB(),
+		FrontendPort:     cfg.temporalPort,
+		TLSCert:          cfg.temporalTLSCert,
+		TLSKey:           cfg.temporalTLSKey,
+		TLSCA:            cfg.temporalTLSCA,
+		MaintainInterval: cfg.maintainInterval,
+	}, engine, log)
+}
 
-	// Main admin mux: ConnectRPC v2 + embedded SvelteKit SPA.
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiSrv := api.New(engine, authMgr, api.Options{
@@ -307,70 +357,38 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		CORSOrigins: splitCSV(cfg.corsOrigins),
 		RateLimit:   true,
 	})
-	adminHandler := apiSrv.Mount(mux)
-
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true)
 
-	adminSrv := &http.Server{
+	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           adminHandler,
+		Handler:           apiSrv.Mount(mux),
 		Protocols:         protos,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if cfg.tlsCert != "" && cfg.tlsKey != "" {
-		adminSrv.TLSConfig = &tls.Config{
+		srv.TLSConfig = &tls.Config{
 			MinVersion: tls.VersionTLS13,
 			ClientAuth: tls.RequestClientCert,
 		}
 		protos.SetHTTP2(true)
 	}
+	return srv
+}
 
-	errCh := make(chan error, 2)
-	go func() {
-		log.Info("admin server listening", "addr", cfg.listenAddr, "tls", cfg.tlsCert != "", "h2c", cfg.tlsCert == "", "reflect", cfg.reflect)
-		var err error
-		if cfg.tlsCert != "" && cfg.tlsKey != "" {
-			err = adminSrv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
-		} else {
-			err = adminSrv.ListenAndServe()
-		}
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- fmt.Errorf("admin server: %w", err)
-		}
-	}()
-
-	var pubSrv *http.Server
-	if cfg.publicAddr != "" {
-		pubSrv = &http.Server{
-			Addr:              cfg.publicAddr,
-			Handler:           public.NewHandler(engine),
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		go func() {
-			log.Info("public PKI server listening", "addr", cfg.publicAddr)
-			if err := pubSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("public server: %w", err)
-			}
-		}()
+func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
+	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect)
+	var err error
+	if hasTLS {
+		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
+	} else {
+		err = srv.ListenAndServe()
 	}
-
-	select {
-	case <-ctx.Done():
-		log.Info("shutting down")
-	case err := <-errCh:
-		stop()
-		return err
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		errCh <- fmt.Errorf("admin server: %w", err)
 	}
-
-	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = adminSrv.Shutdown(shutCtx)
-	if pubSrv != nil {
-		_ = pubSrv.Shutdown(shutCtx)
-	}
-	return nil
 }
 
 func splitCSV(s string) []string {
@@ -378,7 +396,7 @@ func splitCSV(s string) []string {
 		return nil
 	}
 	var out []string
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		if p := strings.TrimSpace(part); p != "" {
 			out = append(out, p)
 		}

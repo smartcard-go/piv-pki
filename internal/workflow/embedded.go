@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -40,7 +41,7 @@ func (e *EmbeddedServer) Stop() error {
 
 // StartEmbedded initializes SQLite (if needed) and starts an in-process
 // Temporal server bound strictly to 127.0.0.1.
-func StartEmbedded(cfg EmbeddedConfig) (*EmbeddedServer, error) {
+func StartEmbedded(ctx context.Context, cfg EmbeddedConfig) (*EmbeddedServer, error) {
 	ns := cfg.Namespace
 	if ns == "" {
 		ns = "default"
@@ -49,20 +50,17 @@ func StartEmbedded(cfg EmbeddedConfig) (*EmbeddedServer, error) {
 	fePort := cfg.FrontendPort
 	if fePort <= 0 {
 		var err error
-		fePort, err = freePort()
+		fePort, err = freePort(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("temporal: allocate frontend port: %w", err)
 		}
 	}
-	ports, err := freePorts(7)
+	ports, err := freePorts(ctx, 7)
 	if err != nil {
 		return nil, fmt.Errorf("temporal: allocate internal ports: %w", err)
 	}
 
-	sqlCfg, err := buildSQLiteConfig(cfg.DBPath)
-	if err != nil {
-		return nil, err
-	}
+	sqlCfg := buildSQLiteConfig(cfg.DBPath)
 
 	const clusterName = "active"
 	if cfg.DBPath != "" && cfg.DBPath != ":memory:" {
@@ -136,7 +134,7 @@ func StartEmbedded(cfg EmbeddedConfig) (*EmbeddedServer, error) {
 	return &EmbeddedServer{server: srv, Address: addr}, nil
 }
 
-func buildSQLiteConfig(dbPath string) (config.SQL, error) {
+func buildSQLiteConfig(dbPath string) config.SQL {
 	if dbPath == "" || dbPath == ":memory:" {
 		return config.SQL{
 			PluginName:      sqlplugin.PluginNameSQLite,
@@ -150,7 +148,7 @@ func buildSQLiteConfig(dbPath string) (config.SQL, error) {
 			MaxConns:        1,
 			MaxIdleConns:    1,
 			MaxConnLifetime: time.Hour,
-		}, nil
+		}
 	}
 	return config.SQL{
 		PluginName:      sqlplugin.PluginNameSQLite,
@@ -166,35 +164,43 @@ func buildSQLiteConfig(dbPath string) (config.SQL, error) {
 		MaxConns:        1,
 		MaxIdleConns:    1,
 		MaxConnLifetime: time.Hour,
-	}, nil
+	}
 }
 
-func freePort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func freePort(ctx context.Context) (int, error) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	return port, nil
+	defer func() { _ = ln.Close() }()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, fmt.Errorf("unexpected listener addr %T", ln.Addr())
+	}
+	return addr.Port, nil
 }
 
-func freePorts(n int) ([]int, error) {
+func freePorts(ctx context.Context, n int) ([]int, error) {
+	var lc net.ListenConfig
 	out := make([]int, 0, n)
 	lns := make([]net.Listener, 0, n)
+	defer func() {
+		for _, l := range lns {
+			_ = l.Close()
+		}
+	}()
 	for range n {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 		if err != nil {
-			for _, l := range lns {
-				_ = l.Close()
-			}
 			return nil, err
 		}
 		lns = append(lns, ln)
-		out = append(out, ln.Addr().(*net.TCPAddr).Port)
-	}
-	for _, l := range lns {
-		_ = l.Close()
+		addr, ok := ln.Addr().(*net.TCPAddr)
+		if !ok {
+			return nil, fmt.Errorf("unexpected listener addr %T", ln.Addr())
+		}
+		out = append(out, addr.Port)
 	}
 	return out, nil
 }

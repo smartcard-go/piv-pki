@@ -28,7 +28,7 @@ func StartLocal(parent context.Context, m scheduler.Maintainer, interval time.Du
 }
 
 // Address returns an empty string for the local ticker.
-func (l *LocalRunner) Address() string { return "" }
+func (*LocalRunner) Address() string { return "" }
 
 // Stop cancels the background ticker loop.
 func (l *LocalRunner) Stop() {

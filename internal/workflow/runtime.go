@@ -48,7 +48,7 @@ func (r *Runtime) Client() client.Client { return r.client }
 
 // Start launches Temporal (embedded or external), registers workflows and
 // activities, starts the worker, and ensures the maintenance schedule exists.
-func Start(ctx context.Context, cfg Config, engine *ca.Engine, log *slog.Logger) (*Runtime, error) {
+func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger) (*Runtime, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -70,7 +70,7 @@ func Start(ctx context.Context, cfg Config, engine *ca.Engine, log *slog.Logger)
 
 	switch mode {
 	case "embedded":
-		emb, err := StartEmbedded(EmbeddedConfig{
+		emb, err := StartEmbedded(ctx, EmbeddedConfig{
 			DBPath:       cfg.DBPath,
 			Namespace:    ns,
 			FrontendPort: cfg.FrontendPort,
@@ -80,19 +80,21 @@ func Start(ctx context.Context, cfg Config, engine *ca.Engine, log *slog.Logger)
 		}
 		rt.embedded = emb
 		rt.address = emb.Address
-		log.Info("started embedded Temporal server", "addr", emb.Address, "namespace", ns, "db", cfg.DBPath)
+		log.InfoContext(ctx, "started embedded Temporal server", "addr", emb.Address, "namespace", ns, "db", cfg.DBPath)
 	case "external":
 		addr := strings.TrimSpace(cfg.Address)
 		if addr == "" {
 			return nil, errors.New("temporal: --temporal-address is required when --temporal-mode=external")
 		}
 		rt.address = addr
-		var err error
-		tlsCfg, err = loadClientTLS(cfg.TLSCert, cfg.TLSKey, cfg.TLSCA)
-		if err != nil {
-			return nil, err
+		if cfg.TLSCert != "" || cfg.TLSKey != "" || cfg.TLSCA != "" {
+			var err error
+			tlsCfg, err = loadClientTLS(cfg.TLSCert, cfg.TLSKey, cfg.TLSCA)
+			if err != nil {
+				return nil, err
+			}
 		}
-		log.Info("connecting to external Temporal server", "addr", addr, "namespace", ns, "tls", tlsCfg != nil)
+		log.InfoContext(ctx, "connecting to external Temporal server", "addr", addr, "namespace", ns, "tls", tlsCfg != nil)
 	default:
 		return nil, fmt.Errorf("temporal: unknown mode %q (want embedded, external, or off)", cfg.Mode)
 	}
@@ -117,7 +119,7 @@ func Start(ctx context.Context, cfg Config, engine *ca.Engine, log *slog.Logger)
 	rt.worker = w
 
 	if err := ensureMaintainSchedule(ctx, c, interval); err != nil {
-		log.Warn("failed to ensure Temporal maintenance schedule (will retry on next restart)", "err", err)
+		log.WarnContext(ctx, "failed to ensure Temporal maintenance schedule (will retry on next restart)", "err", err)
 	}
 	return rt, nil
 }
@@ -179,8 +181,7 @@ func ensureMaintainSchedule(ctx context.Context, c client.Client, interval time.
 		},
 	})
 	if err != nil && !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
-		var exists *serviceerror.AlreadyExists
-		if !errors.As(err, &exists) {
+		if _, ok := errors.AsType[*serviceerror.AlreadyExists](err); !ok {
 			return err
 		}
 	}
@@ -188,9 +189,6 @@ func ensureMaintainSchedule(ctx context.Context, c client.Client, interval time.
 }
 
 func loadClientTLS(certPath, keyPath, caPath string) (*tls.Config, error) {
-	if certPath == "" && keyPath == "" && caPath == "" {
-		return nil, nil
-	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if certPath != "" || keyPath != "" {
 		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
@@ -200,7 +198,7 @@ func loadClientTLS(certPath, keyPath, caPath string) (*tls.Config, error) {
 		cfg.Certificates = []tls.Certificate{cert}
 	}
 	if caPath != "" {
-		b, err := os.ReadFile(caPath)
+		b, err := os.ReadFile(caPath) //nolint:gosec // operator-configured CA certificate path
 		if err != nil {
 			return nil, fmt.Errorf("temporal: read TLS CA: %w", err)
 		}

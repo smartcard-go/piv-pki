@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/piv"
+
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/keystore"
@@ -47,6 +49,7 @@ var (
 // Config extends pki.Config with server-level settings stored in SQLite.
 type Config struct {
 	pki.Config
+
 	PolicyArc       string `json:"policy_arc,omitempty"`
 	CRLValidityDays int    `json:"crl_validity_days,omitempty"`
 }
@@ -144,9 +147,7 @@ func (e *Engine) Config() (*Config, error) {
 	cp := *e.cfg
 	if e.cfg.OCSPResponders != nil {
 		cp.OCSPResponders = make(map[string]string, len(e.cfg.OCSPResponders))
-		for k, v := range e.cfg.OCSPResponders {
-			cp.OCSPResponders[k] = v
-		}
+		maps.Copy(cp.OCSPResponders, e.cfg.OCSPResponders)
 	}
 	return &cp, nil
 }
@@ -194,7 +195,8 @@ func (e *Engine) Unlock(ctx context.Context, passphrase string) error {
 		return err
 	}
 	records := make([]keystore.Record, 0, len(rows))
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		records = append(records, keystore.Record{
 			Name:      r.Name,
 			IsOffline: r.IsOffline != 0,
@@ -205,8 +207,9 @@ func (e *Engine) Unlock(ctx context.Context, passphrase string) error {
 		return fmt.Errorf("ca: %w", err)
 	}
 	loaded := make(map[string]*loadedAuthority, len(rows))
-	for _, r := range rows {
-		la := &loadedAuthority{row: r}
+	for i := range rows {
+		r := &rows[i]
+		la := &loadedAuthority{row: *r}
 		if strings.TrimSpace(r.CertPem) != "" {
 			cert, err := parseCertPEM(r.CertPem)
 			if err != nil {
@@ -243,7 +246,7 @@ type InitParams struct {
 // delegated OCSP responder are created together with initial CRLs. If
 // OfflineRootCertPEM is set, the Root CA is stored as offline and an Issuing
 // CA CSR is returned for offline signing.
-func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.Authority, string, error) {
+func (e *Engine) InitPKI(ctx context.Context, p *InitParams) (*Config, []sqlcgen.Authority, string, error) {
 	if strings.TrimSpace(p.Organization) == "" {
 		return nil, nil, "", errors.New("ca: organization is required")
 	}
@@ -299,75 +302,82 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 	}
 
 	if strings.TrimSpace(p.OfflineRootCertPEM) != "" {
-		rootCert, err := parseCertPEM(p.OfflineRootCertPEM)
-		if err != nil {
-			return nil, nil, "", fmt.Errorf("ca: offline root cert: %w", err)
-		}
-		rootRow := sqlcgen.Authority{
-			Name:      "root",
-			Role:      pki.RoleRoot.String(),
-			Issuer:    "root",
-			Algorithm: certAlgorithmName(rootCert),
-			IsOffline: 1,
-			CertPem:   encodeCertPEM(rootCert.Raw),
-			Serial:    pki.SerialHex(rootCert.SerialNumber),
-			NotBefore: rootCert.NotBefore.UTC().Format(time.RFC3339),
-			NotAfter:  rootCert.NotAfter.UTC().Format(time.RFC3339),
-			CreatedAt: now.Format(time.RFC3339),
-		}
-		if err := e.q.InsertAuthority(ctx, authorityInsertParams(rootRow)); err != nil {
-			return nil, nil, "", err
-		}
-		if err := e.recordCertificateLocked(ctx, rootCert, "root", pki.RoleRoot.String(), "", ""); err != nil {
-			return nil, nil, "", err
-		}
-		issKey, err := cfg.Algorithms.CA.Generate()
-		if err != nil {
-			return nil, nil, "", err
-		}
-		issKeyPEM, err := e.ks.WrapWith(issKey, pw)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-			Subject: pkix.Name{
-				CommonName:   cfg.Organization + " Issuing CA",
-				Organization: []string{cfg.Organization},
-			},
-		}, issKey)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
-		issRow := sqlcgen.Authority{
-			Name:      "issuing",
-			Role:      pki.RoleIssuing.String(),
-			Issuer:    "root",
-			Algorithm: cfg.Algorithms.CA.String(),
-			IsOffline: 0,
-			KeyPem:    string(issKeyPEM),
-			CreatedAt: now.Format(time.RFC3339),
-		}
-		if err := e.q.InsertAuthority(ctx, authorityInsertParams(issRow)); err != nil {
-			return nil, nil, "", err
-		}
-		e.cfg = cfg
-		if err := e.saveConfigLocked(ctx); err != nil {
-			e.cfg = nil
-			return nil, nil, "", err
-		}
-		if err := e.ks.Init(pw); err != nil {
-			return nil, nil, "", err
-		}
-		e.authorities = map[string]*loadedAuthority{
-			"root":    {row: rootRow, cert: rootCert},
-			"issuing": {row: issRow, signer: issKey},
-		}
-		e.unlocked = true
-		e.auditLocked(ctx, p.Actor, "pki.init", "pki", "offline-root", cfg.Organization)
-		return cfg, []sqlcgen.Authority{rootRow, issRow}, csrPEM, nil
+		return e.initOfflineRootLocked(ctx, cfg, p.OfflineRootCertPEM, p.Actor, pw, now)
 	}
+	return e.initOnlineLocked(ctx, cfg, p.Actor, pw, now)
+}
 
+func (e *Engine) initOfflineRootLocked(ctx context.Context, cfg *Config, offlineRootPEM, actor string, pw []byte, now time.Time) (*Config, []sqlcgen.Authority, string, error) {
+	rootCert, err := parseCertPEM(offlineRootPEM)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("ca: offline root cert: %w", err)
+	}
+	rootRow := sqlcgen.Authority{
+		Name:      "root",
+		Role:      pki.RoleRoot.String(),
+		Issuer:    "root",
+		Algorithm: certAlgorithmName(rootCert),
+		IsOffline: 1,
+		CertPem:   encodeCertPEM(rootCert.Raw),
+		Serial:    pki.SerialHex(rootCert.SerialNumber),
+		NotBefore: rootCert.NotBefore.UTC().Format(time.RFC3339),
+		NotAfter:  rootCert.NotAfter.UTC().Format(time.RFC3339),
+		CreatedAt: now.Format(time.RFC3339),
+	}
+	if err := e.q.InsertAuthority(ctx, authorityInsertParams(&rootRow)); err != nil {
+		return nil, nil, "", err
+	}
+	if err := e.recordCertificateLocked(ctx, rootCert, "root", pki.RoleRoot.String(), "", ""); err != nil {
+		return nil, nil, "", err
+	}
+	issKey, err := cfg.Algorithms.CA.Generate()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	issKeyPEM, err := e.ks.WrapWith(issKey, pw)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject: pkix.Name{
+			CommonName:   cfg.Organization + " Issuing CA",
+			Organization: []string{cfg.Organization},
+		},
+	}, issKey)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
+	issRow := sqlcgen.Authority{
+		Name:      "issuing",
+		Role:      pki.RoleIssuing.String(),
+		Issuer:    "root",
+		Algorithm: cfg.Algorithms.CA.String(),
+		IsOffline: 0,
+		KeyPem:    string(issKeyPEM),
+		CreatedAt: now.Format(time.RFC3339),
+	}
+	if err := e.q.InsertAuthority(ctx, authorityInsertParams(&issRow)); err != nil {
+		return nil, nil, "", err
+	}
+	e.cfg = cfg
+	if err := e.saveConfigLocked(ctx); err != nil {
+		e.cfg = nil
+		return nil, nil, "", err
+	}
+	if err := e.ks.Init(pw); err != nil {
+		return nil, nil, "", err
+	}
+	e.authorities = map[string]*loadedAuthority{
+		"root":    {row: rootRow, cert: rootCert},
+		"issuing": {row: issRow, signer: issKey},
+	}
+	e.unlocked = true
+	e.auditLocked(ctx, actor, "pki.init", "pki", "offline-root", cfg.Organization)
+	return cfg, []sqlcgen.Authority{rootRow, issRow}, csrPEM, nil
+}
+
+func (e *Engine) initOnlineLocked(ctx context.Context, cfg *Config, actor string, pw []byte, now time.Time) (*Config, []sqlcgen.Authority, string, error) {
 	// Online Root CA
 	rootKey, err := cfg.Algorithms.CA.Generate()
 	if err != nil {
@@ -417,7 +427,7 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 	}
 
 	// Delegated OCSP Responder
-	ocspName := fmt.Sprintf("ocsp-issuing-%s", now.Format("20060102150405"))
+	ocspName := "ocsp-issuing-" + now.Format("20060102150405")
 	ocspKey, err := cfg.Algorithms.CA.Generate()
 	if err != nil {
 		return nil, nil, "", err
@@ -455,7 +465,7 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 	if err := e.regenerateAllCRLsLocked(ctx, now); err != nil {
 		return nil, nil, "", err
 	}
-	e.auditLocked(ctx, p.Actor, "pki.init", "pki", "online", cfg.Organization)
+	e.auditLocked(ctx, actor, "pki.init", "pki", "online", cfg.Organization)
 	return cfg, []sqlcgen.Authority{rootLA.row, issLA.row, csLA.row, ocspLA.row}, "", nil
 }
 
@@ -505,13 +515,13 @@ func (e *Engine) CreateIssuingCA(ctx context.Context, name, rootName, algStr str
 			return sqlcgen.Authority{}, err
 		}
 	}
-	_, _ = e.buildCRLLocked(ctx, la, false, now)
+	_ = e.buildCRLLocked(ctx, la, false, now)
 	e.auditLocked(ctx, actor, "ca.create", "authority", name, "issuer="+rootName)
 	return la.row, nil
 }
 
 // SignOfflineCSR signs an Issuing CA CSR using the online Root CA.
-func (e *Engine) SignOfflineCSR(ctx context.Context, csrPEM, role string, validityDays int32, actor string) (string, string, error) {
+func (e *Engine) SignOfflineCSR(ctx context.Context, csrPEM, role string, validityDays int32, actor string) (certPEM, serial string, err error) {
 	block, _ := pem.Decode([]byte(csrPEM))
 	if block == nil {
 		return "", "", errors.New("ca: invalid CSR PEM")
@@ -552,7 +562,7 @@ func (e *Engine) SignOfflineCSR(ctx context.Context, csrPEM, role string, validi
 	if err := e.recordCertificateLocked(ctx, cert, "root", pki.RoleIssuing.String(), "", ""); err != nil {
 		return "", "", err
 	}
-	serial := pki.SerialHex(cert.SerialNumber)
+	serial = pki.SerialHex(cert.SerialNumber)
 	e.auditLocked(ctx, actor, "ca.sign_offline_csr", "certificate", serial, cert.Subject.String())
 	return encodeCertPEM(cert.Raw), serial, nil
 }
@@ -563,14 +573,15 @@ func (e *Engine) ListAuthorities(ctx context.Context) ([]sqlcgen.Authority, erro
 }
 
 // ExportBundle exports a CA certificate (or full PKCS#7 bundle) as PEM or p7c.
-func (e *Engine) ExportBundle(ctx context.Context, caName, format string) ([]byte, string, string, error) {
+func (e *Engine) ExportBundle(ctx context.Context, caName, format string) (data []byte, filename, contentType string, err error) {
 	rows, err := e.q.ListAuthorities(ctx)
 	if err != nil {
 		return nil, "", "", err
 	}
 	var target *x509.Certificate
 	var issued []*x509.Certificate
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		if strings.TrimSpace(r.CertPem) == "" {
 			continue
 		}
@@ -687,7 +698,7 @@ func (e *Engine) Maintain(ctx context.Context) error {
 			}
 		}
 		if needs {
-			if _, err := e.buildCRLLocked(ctx, la, false, now); err != nil {
+			if err := e.buildCRLLocked(ctx, la, false, now); err != nil {
 				return err
 			}
 		}
@@ -706,7 +717,7 @@ func (e *Engine) Maintain(ctx context.Context) error {
 // ---------------------------------------------------------------------------
 
 // CreateCardholder creates a new cardholder record with a fresh v4 UUID.
-func (e *Engine) CreateCardholder(ctx context.Context, p sqlcgen.InsertCardholderParams, actor string) (sqlcgen.Cardholder, error) {
+func (e *Engine) CreateCardholder(ctx context.Context, p *sqlcgen.InsertCardholderParams, actor string) (sqlcgen.Cardholder, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return sqlcgen.Cardholder{}, errors.New("ca: name is required")
 	}
@@ -715,7 +726,7 @@ func (e *Engine) CreateCardholder(ctx context.Context, p sqlcgen.InsertCardholde
 	p.CardholderUuid = uuid.NewV4().String()
 	p.CreatedAt = now
 	p.UpdatedAt = now
-	if err := e.q.InsertCardholder(ctx, p); err != nil {
+	if err := e.q.InsertCardholder(ctx, *p); err != nil {
 		return sqlcgen.Cardholder{}, err
 	}
 	e.audit(ctx, actor, "cardholder.create", "cardholder", p.ID, p.Name)
@@ -723,12 +734,12 @@ func (e *Engine) CreateCardholder(ctx context.Context, p sqlcgen.InsertCardholde
 }
 
 // UpdateCardholder updates mutable cardholder attributes.
-func (e *Engine) UpdateCardholder(ctx context.Context, p sqlcgen.UpdateCardholderParams, actor string) (sqlcgen.Cardholder, error) {
+func (e *Engine) UpdateCardholder(ctx context.Context, p *sqlcgen.UpdateCardholderParams, actor string) (sqlcgen.Cardholder, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return sqlcgen.Cardholder{}, errors.New("ca: name is required")
 	}
 	p.UpdatedAt = e.now().Format(time.RFC3339)
-	if err := e.q.UpdateCardholder(ctx, p); err != nil {
+	if err := e.q.UpdateCardholder(ctx, *p); err != nil {
 		return sqlcgen.Cardholder{}, err
 	}
 	e.audit(ctx, actor, "cardholder.update", "cardholder", p.ID, p.Name)
@@ -930,7 +941,7 @@ func (e *Engine) storeAuthorityLocked(ctx context.Context, name string, role pki
 		NotAfter:  cert.NotAfter.UTC().Format(time.RFC3339),
 		CreatedAt: now.Format(time.RFC3339),
 	}
-	if err := e.q.InsertAuthority(ctx, authorityInsertParams(row)); err != nil {
+	if err := e.q.InsertAuthority(ctx, authorityInsertParams(&row)); err != nil {
 		return nil, err
 	}
 	if err := e.recordCertificateLocked(ctx, cert, issuer, role.String(), "", ""); err != nil {
@@ -956,7 +967,7 @@ func (e *Engine) recordCertificateLocked(ctx context.Context, cert *x509.Certifi
 	})
 }
 
-func authorityInsertParams(r sqlcgen.Authority) sqlcgen.InsertAuthorityParams {
+func authorityInsertParams(r *sqlcgen.Authority) sqlcgen.InsertAuthorityParams {
 	return sqlcgen.InsertAuthorityParams{
 		Name:      r.Name,
 		Role:      r.Role,

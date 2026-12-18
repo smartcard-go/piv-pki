@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -25,7 +26,7 @@ import (
 	"github.com/rs/cors"
 	"golang.org/x/time/rate"
 
-	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1"
+	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
@@ -248,7 +249,7 @@ func (s *Server) rateLimitInterceptor(next connect.ServerFunc) connect.ServerFun
 	}
 }
 
-func (s *Server) authInterceptor(next connect.ServerFunc) connect.ServerFunc {
+func (*Server) authInterceptor(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		if isPublicProcedure(spec.Procedure) {
 			return next(ctx, spec, stream)
@@ -340,8 +341,8 @@ func (s *Server) ListAPITokens(ctx context.Context, _ *v1.Empty) (*v1.ListAPITok
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.APIToken, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toProtoAPIToken(r))
+	for i := range rows {
+		out = append(out, toProtoAPIToken(&rows[i]))
 	}
 	return &v1.ListAPITokensResponse{Tokens: out}, nil
 }
@@ -351,7 +352,7 @@ func (s *Server) CreateAPIToken(ctx context.Context, req *v1.CreateAPITokenReque
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	return &v1.CreateAPITokenResponse{Token: toProtoAPIToken(rec), Secret: secret}, nil
+	return &v1.CreateAPITokenResponse{Token: toProtoAPIToken(&rec), Secret: secret}, nil
 }
 
 func (s *Server) RevokeAPIToken(ctx context.Context, req *v1.RevokeAPITokenRequest) (*v1.Empty, error) {
@@ -375,8 +376,8 @@ func (s *Server) GetDashboard(ctx context.Context, _ *v1.Empty) (*v1.DashboardRe
 		return nil, toConnectErr(err)
 	}
 	logs := make([]*v1.AuditLog, 0, len(d.RecentAudit))
-	for _, l := range d.RecentAudit {
-		logs = append(logs, toProtoAudit(l))
+	for i := range d.RecentAudit {
+		logs = append(logs, toProtoAudit(&d.RecentAudit[i]))
 	}
 	return &v1.DashboardResponse{
 		Initialized:       d.Initialized,
@@ -404,7 +405,7 @@ func (s *Server) GetConfig(_ context.Context, _ *v1.Empty) (*v1.PKIConfig, error
 }
 
 func (s *Server) InitPKI(ctx context.Context, req *v1.InitPKIRequest) (*v1.InitPKIResponse, error) {
-	cfg, auths, csrPEM, err := s.ca.InitPKI(ctx, ca.InitParams{
+	cfg, auths, csrPEM, err := s.ca.InitPKI(ctx, &ca.InitParams{
 		Profile:            req.GetProfile(),
 		Organization:       req.GetOrganization(),
 		Country:            req.GetCountry(),
@@ -420,8 +421,8 @@ func (s *Server) InitPKI(ctx context.Context, req *v1.InitPKIRequest) (*v1.InitP
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.Authority, 0, len(auths))
-	for _, a := range auths {
-		out = append(out, toProtoAuthority(a))
+	for i := range auths {
+		out = append(out, toProtoAuthority(&auths[i]))
 	}
 	return &v1.InitPKIResponse{
 		Config:        toProtoConfig(cfg),
@@ -436,8 +437,8 @@ func (s *Server) ListAuthorities(ctx context.Context, _ *v1.Empty) (*v1.ListAuth
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.Authority, 0, len(rows))
-	for _, a := range rows {
-		out = append(out, toProtoAuthority(a))
+	for i := range rows {
+		out = append(out, toProtoAuthority(&rows[i]))
 	}
 	return &v1.ListAuthoritiesResponse{Authorities: out}, nil
 }
@@ -447,7 +448,7 @@ func (s *Server) CreateIssuingCA(ctx context.Context, req *v1.CreateIssuingCAReq
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoAuthority(a), nil
+	return toProtoAuthority(&a), nil
 }
 
 func (s *Server) RotateOCSPResponder(ctx context.Context, req *v1.RotateOCSPRequest) (*v1.Authority, error) {
@@ -455,7 +456,7 @@ func (s *Server) RotateOCSPResponder(ctx context.Context, req *v1.RotateOCSPRequ
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoAuthority(a), nil
+	return toProtoAuthority(&a), nil
 }
 
 func (s *Server) RegenerateCRLs(ctx context.Context, _ *v1.Empty) (*v1.Empty, error) {
@@ -471,14 +472,15 @@ func (s *Server) ListCRLs(ctx context.Context, _ *v1.Empty) (*v1.ListCRLsRespons
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.CRLInfo, 0, len(rows))
-	for _, c := range rows {
+	for i := range rows {
+		c := &rows[i]
 		out = append(out, &v1.CRLInfo{
 			Issuer:     c.Issuer,
 			CrlNumber:  c.CrlNumber,
 			IsDelta:    c.IsDelta != 0,
 			ThisUpdate: c.ThisUpdate,
 			NextUpdate: c.NextUpdate,
-			SizeBytes:  int32(len(c.Der)),
+			SizeBytes:  clampInt32(int64(len(c.Der))),
 		})
 	}
 	return &v1.ListCRLsResponse{Crls: out}, nil
@@ -510,8 +512,8 @@ func (s *Server) ListCardholders(ctx context.Context, _ *v1.Empty) (*v1.ListCard
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.Cardholder, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toProtoCardholder(r, false))
+	for i := range rows {
+		out = append(out, toProtoCardholder(&rows[i], false))
 	}
 	return &v1.ListCardholdersResponse{Cardholders: out}, nil
 }
@@ -521,11 +523,11 @@ func (s *Server) GetCardholder(ctx context.Context, req *v1.IDRequest) (*v1.Card
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCardholder(r, true), nil
+	return toProtoCardholder(&r, true), nil
 }
 
 func (s *Server) CreateCardholder(ctx context.Context, req *v1.CreateCardholderRequest) (*v1.Cardholder, error) {
-	r, err := s.ca.CreateCardholder(ctx, sqlcgen.InsertCardholderParams{
+	r, err := s.ca.CreateCardholder(ctx, &sqlcgen.InsertCardholderParams{
 		Name:                req.GetName(),
 		Email:               req.GetEmail(),
 		Upn:                 req.GetUpn(),
@@ -537,11 +539,11 @@ func (s *Server) CreateCardholder(ctx context.Context, req *v1.CreateCardholderR
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCardholder(r, false), nil
+	return toProtoCardholder(&r, false), nil
 }
 
 func (s *Server) UpdateCardholder(ctx context.Context, req *v1.UpdateCardholderRequest) (*v1.Cardholder, error) {
-	r, err := s.ca.UpdateCardholder(ctx, sqlcgen.UpdateCardholderParams{
+	r, err := s.ca.UpdateCardholder(ctx, &sqlcgen.UpdateCardholderParams{
 		ID:                  req.GetId(),
 		Name:                req.GetName(),
 		Email:               req.GetEmail(),
@@ -554,7 +556,7 @@ func (s *Server) UpdateCardholder(ctx context.Context, req *v1.UpdateCardholderR
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCardholder(r, false), nil
+	return toProtoCardholder(&r, false), nil
 }
 
 func (s *Server) DeleteCardholder(ctx context.Context, req *v1.IDRequest) (*v1.Empty, error) {
@@ -588,12 +590,13 @@ func (s *Server) ListCards(ctx context.Context, req *v1.ListCardsRequest) (*v1.L
 	}
 	names := map[string]string{}
 	if holders, err := s.ca.Queries().ListCardholders(ctx); err == nil {
-		for _, h := range holders {
-			names[h.ID] = h.Name
+		for i := range holders {
+			names[holders[i].ID] = holders[i].Name
 		}
 	}
 	out := make([]*v1.Card, 0, len(rows))
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		out = append(out, toProtoCard(r, names[r.CardholderID]))
 	}
 	return &v1.ListCardsResponse{Cards: out}, nil
@@ -617,18 +620,18 @@ func (s *Server) GetCard(ctx context.Context, req *v1.CardUUIDRequest) (*v1.Card
 		return nil, toConnectErr(err)
 	}
 	pCerts := make([]*v1.Certificate, 0, len(certs))
-	for _, cr := range certs {
-		pCerts = append(pCerts, toProtoCert(cr))
+	for i := range certs {
+		pCerts = append(pCerts, toProtoCert(&certs[i]))
 	}
 	pKeys := make([]*v1.EscrowedKey, 0)
-	for _, kr := range keys {
-		if kr.CardUuid == c.CardUuid {
-			pKeys = append(pKeys, toProtoEscrowedKey(kr))
+	for i := range keys {
+		if keys[i].CardUuid == c.CardUuid {
+			pKeys = append(pKeys, toProtoEscrowedKey(&keys[i]))
 		}
 	}
 	return &v1.CardDetail{
-		Card:         toProtoCard(c, h.Name),
-		Cardholder:   toProtoCardholder(h, true),
+		Card:         toProtoCard(&c, h.Name),
+		Cardholder:   toProtoCardholder(&h, true),
 		Certificates: pCerts,
 		EscrowedKeys: pKeys,
 	}, nil
@@ -640,7 +643,7 @@ func (s *Server) CreateCard(ctx context.Context, req *v1.CreateCardRequest) (*v1
 		return nil, toConnectErr(err)
 	}
 	h, _ := s.ca.Queries().GetCardholder(ctx, c.CardholderID)
-	return toProtoCard(c, h.Name), nil
+	return toProtoCard(&c, h.Name), nil
 }
 
 func (s *Server) RevokeCard(ctx context.Context, req *v1.RevokeCardRequest) (*v1.Empty, error) {
@@ -671,7 +674,7 @@ func (s *Server) CreateEnrollmentToken(ctx context.Context, req *v1.CreateEnroll
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return &v1.CreateEnrollmentTokenResponse{Token: toProtoEnrollToken(tok), Secret: secret}, nil
+	return &v1.CreateEnrollmentTokenResponse{Token: toProtoEnrollToken(&tok), Secret: secret}, nil
 }
 
 func (s *Server) ListEnrollmentTokens(ctx context.Context, _ *v1.Empty) (*v1.ListEnrollmentTokensResponse, error) {
@@ -680,8 +683,8 @@ func (s *Server) ListEnrollmentTokens(ctx context.Context, _ *v1.Empty) (*v1.Lis
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.EnrollmentToken, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toProtoEnrollToken(r))
+	for i := range rows {
+		out = append(out, toProtoEnrollToken(&rows[i]))
 	}
 	return &v1.ListEnrollmentTokensResponse{Tokens: out}, nil
 }
@@ -705,11 +708,11 @@ func (s *Server) ListEscrowedKeys(ctx context.Context, req *v1.ListEscrowedKeysR
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.EscrowedKey, 0, len(rows))
-	for _, r := range rows {
-		if req.GetCardUuid() != "" && r.CardUuid != req.GetCardUuid() {
+	for i := range rows {
+		if req.GetCardUuid() != "" && rows[i].CardUuid != req.GetCardUuid() {
 			continue
 		}
-		out = append(out, toProtoEscrowedKey(r))
+		out = append(out, toProtoEscrowedKey(&rows[i]))
 	}
 	return &v1.ListEscrowedKeysResponse{Keys: out}, nil
 }
@@ -724,8 +727,8 @@ func (s *Server) GetEnrollment(ctx context.Context, req *v1.EnrollmentTokenReque
 		return nil, toConnectErr(err)
 	}
 	return &v1.EnrollmentPlan{
-		Card:                toProtoCard(plan.Card, plan.Cardholder.Name),
-		Cardholder:          toProtoCardholder(plan.Cardholder, false),
+		Card:                toProtoCard(&plan.Card, plan.Cardholder.Name),
+		Cardholder:          toProtoCardholder(&plan.Cardholder, false),
 		Slots:               plan.Slots,
 		Escrow_9D:           plan.Token.Escrow9d != 0,
 		IssueCvc:            plan.Token.IssueCvc != 0,
@@ -782,7 +785,7 @@ func (s *Server) CompleteEnrollment(ctx context.Context, req *v1.CompleteEnrollm
 	h, _ := s.ca.Queries().GetCardholder(ctx, card.CardholderID)
 	return &v1.CompleteEnrollmentResponse{
 		SecurityObjectDer: soDER,
-		Card:              toProtoCard(card, h.Name),
+		Card:              toProtoCard(&card, h.Name),
 	}, nil
 }
 
@@ -815,7 +818,8 @@ func (s *Server) ListCertificates(ctx context.Context, req *v1.ListCertificatesR
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.Certificate, 0, len(rows))
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		if req.GetKind() != "" && r.Kind != req.GetKind() {
 			continue
 		}
@@ -832,7 +836,7 @@ func (s *Server) GetCertificate(ctx context.Context, req *v1.SerialRequest) (*v1
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCert(r), nil
+	return toProtoCert(&r), nil
 }
 
 func (s *Server) RevokeCertificate(ctx context.Context, req *v1.RevokeCertificateRequest) (*v1.Certificate, error) {
@@ -840,7 +844,7 @@ func (s *Server) RevokeCertificate(ctx context.Context, req *v1.RevokeCertificat
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCert(r), nil
+	return toProtoCert(&r), nil
 }
 
 func (s *Server) IssueCSR(ctx context.Context, req *v1.IssueCSRRequest) (*v1.Certificate, error) {
@@ -848,7 +852,7 @@ func (s *Server) IssueCSR(ctx context.Context, req *v1.IssueCSRRequest) (*v1.Cer
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	return toProtoCert(r), nil
+	return toProtoCert(&r), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -861,8 +865,8 @@ func (s *Server) ListAuditLogs(ctx context.Context, req *v1.ListAuditLogsRequest
 		return nil, toConnectErr(err)
 	}
 	out := make([]*v1.AuditLog, 0, len(rows))
-	for _, l := range rows {
-		out = append(out, toProtoAudit(l))
+	for i := range rows {
+		out = append(out, toProtoAudit(&rows[i]))
 	}
 	return &v1.ListAuditLogsResponse{Logs: out}, nil
 }
@@ -886,9 +890,19 @@ func toConnectErr(err error) error {
 	}
 }
 
+func clampInt32(v int64) int32 {
+	if v > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if v < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(v)
+}
+
 func toProtoConfig(c *ca.Config) *v1.PKIConfig {
-	ag, _ := strconv.Atoi(c.FASCN.AgencyCode)
-	sy, _ := strconv.Atoi(c.FASCN.SystemCode)
+	ag, _ := strconv.ParseInt(c.FASCN.AgencyCode, 10, 32)
+	sy, _ := strconv.ParseInt(c.FASCN.SystemCode, 10, 32)
 	return &v1.PKIConfig{
 		Profile:          c.Profile.String(),
 		Organization:     c.Organization,
@@ -899,12 +913,12 @@ func toProtoConfig(c *ca.Config) *v1.PKIConfig {
 		SystemCode:       int32(sy),
 		IssuingCa:        c.IssuingCA,
 		ContentSigning:   c.ContentSigning,
-		CardValidityDays: int32(c.Validity.Card),
-		CrlValidityDays:  int32(c.CRLValidityDays),
+		CardValidityDays: clampInt32(int64(c.Validity.Card)),
+		CrlValidityDays:  clampInt32(int64(c.CRLValidityDays)),
 	}
 }
 
-func toProtoAuthority(a sqlcgen.Authority) *v1.Authority {
+func toProtoAuthority(a *sqlcgen.Authority) *v1.Authority {
 	return &v1.Authority{
 		Name:      a.Name,
 		Role:      a.Role,
@@ -921,7 +935,7 @@ func toProtoAuthority(a sqlcgen.Authority) *v1.Authority {
 	}
 }
 
-func toProtoCardholder(h sqlcgen.Cardholder, includeImage bool) *v1.Cardholder {
+func toProtoCardholder(h *sqlcgen.Cardholder, includeImage bool) *v1.Cardholder {
 	out := &v1.Cardholder{
 		Id:                  h.ID,
 		Name:                h.Name,
@@ -943,7 +957,7 @@ func toProtoCardholder(h sqlcgen.Cardholder, includeImage bool) *v1.Cardholder {
 	return out
 }
 
-func toProtoCard(c sqlcgen.Card, holderName string) *v1.Card {
+func toProtoCard(c *sqlcgen.Card, holderName string) *v1.Card {
 	return &v1.Card{
 		CardUuid:       c.CardUuid,
 		CardholderId:   c.CardholderID,
@@ -953,13 +967,13 @@ func toProtoCard(c sqlcgen.Card, holderName string) *v1.Card {
 		Status:         c.Status,
 		IssuedAt:       c.IssuedAt.String,
 		ExpiresAt:      c.ExpiresAt,
-		MaxObjectSize:  int32(c.MaxObjectSize),
+		MaxObjectSize:  clampInt32(c.MaxObjectSize),
 		HasCvc:         len(c.CvcDer) > 0,
 		CreatedAt:      c.CreatedAt,
 	}
 }
 
-func toProtoCert(c sqlcgen.Certificate) *v1.Certificate {
+func toProtoCert(c *sqlcgen.Certificate) *v1.Certificate {
 	return &v1.Certificate{
 		Serial:            c.Serial,
 		Issuer:            c.Issuer,
@@ -971,13 +985,13 @@ func toProtoCert(c sqlcgen.Certificate) *v1.Certificate {
 		NotBefore:         c.NotBefore,
 		NotAfter:          c.NotAfter,
 		RevokedAt:         c.RevokedAt.String,
-		RevocationReason:  int32(c.RevocationReason.Int64),
+		RevocationReason:  clampInt32(c.RevocationReason.Int64),
 		CertPem:           c.CertPem,
 		CreatedAt:         c.CreatedAt,
 	}
 }
 
-func toProtoEscrowedKey(k sqlcgen.EscrowedKey) *v1.EscrowedKey {
+func toProtoEscrowedKey(k *sqlcgen.EscrowedKey) *v1.EscrowedKey {
 	return &v1.EscrowedKey{
 		Id:           k.ID,
 		CardUuid:     k.CardUuid,
@@ -990,7 +1004,7 @@ func toProtoEscrowedKey(k sqlcgen.EscrowedKey) *v1.EscrowedKey {
 	}
 }
 
-func toProtoEnrollToken(t sqlcgen.EnrollmentToken) *v1.EnrollmentToken {
+func toProtoEnrollToken(t *sqlcgen.EnrollmentToken) *v1.EnrollmentToken {
 	var slots []string
 	if t.SlotsCsv != "" {
 		slots = strings.Split(t.SlotsCsv, ",")
@@ -1010,7 +1024,7 @@ func toProtoEnrollToken(t sqlcgen.EnrollmentToken) *v1.EnrollmentToken {
 	}
 }
 
-func toProtoAPIToken(t sqlcgen.ApiToken) *v1.APIToken {
+func toProtoAPIToken(t *sqlcgen.ApiToken) *v1.APIToken {
 	return &v1.APIToken{
 		Id:         t.ID,
 		Name:       t.Name,
@@ -1022,7 +1036,7 @@ func toProtoAPIToken(t sqlcgen.ApiToken) *v1.APIToken {
 	}
 }
 
-func toProtoAudit(l sqlcgen.AuditLog) *v1.AuditLog {
+func toProtoAudit(l *sqlcgen.AuditLog) *v1.AuditLog {
 	return &v1.AuditLog{
 		Id:         l.ID,
 		Actor:      l.Actor,

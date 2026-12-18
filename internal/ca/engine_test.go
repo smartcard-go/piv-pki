@@ -16,11 +16,12 @@ import (
 	"testing"
 
 	"github.com/smartcard-go/piv"
+	"golang.org/x/crypto/ocsp"
+
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/pkcs8"
-	"golang.org/x/crypto/ocsp"
 )
 
 func TestEngineFullLifecycle(t *testing.T) {
@@ -46,7 +47,7 @@ func TestEngineFullLifecycle(t *testing.T) {
 	}
 
 	// 1. Init online PKI.
-	cfg, auths, csr, err := eng.InitPKI(ctx, ca.InitParams{
+	cfg, auths, csr, err := eng.InitPKI(ctx, &ca.InitParams{
 		Profile:      "piv-i",
 		Organization: "Test Homelab",
 		Country:      "SE",
@@ -81,7 +82,7 @@ func TestEngineFullLifecycle(t *testing.T) {
 	}
 
 	// 3. Create cardholder + portrait + card + enrollment token.
-	holder, err := eng2.CreateCardholder(ctx, sqlcgen.InsertCardholderParams{
+	holder, err := eng2.CreateCardholder(ctx, &sqlcgen.InsertCardholderParams{
 		Name:  "Alice Example",
 		Email: "alice@example.com",
 		Upn:   "alice@example.com",
@@ -131,7 +132,7 @@ func TestEngineFullLifecycle(t *testing.T) {
 	}
 
 	// 4. Generate keys for 9a, 9c, 9e + SM key (9d is escrowed by server).
-	var inputs []ca.SlotKeyInput
+	inputs := make([]ca.SlotKeyInput, 0, 3)
 	for _, s := range []string{"9a", "9c", "9e"} {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {

@@ -18,9 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ocsp"
+
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
-	"golang.org/x/crypto/ocsp"
 )
 
 // Source is the read-only CA boundary needed by the public HTTP endpoint.
@@ -38,29 +39,15 @@ func NewHandler(src Source) http.Handler {
 	ocspSem := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		p := r.URL.Path
-		if cfg, err := src.Config(); err == nil && cfg.BaseURL != "" {
-			if u, err := url.Parse(cfg.BaseURL); err == nil && u.Path != "" && u.Path != "/" {
-				prefix := strings.TrimRight(u.Path, "/")
-				if strings.HasPrefix(p, prefix+"/") {
-					p = strings.TrimPrefix(p, prefix)
-				}
-			}
-		}
-		p = strings.TrimPrefix(p, "/")
+		p := strings.TrimPrefix(stripBasePath(src, r.URL.Path), "/")
 
-		// OCSP
 		if p == "ocsp" || strings.HasPrefix(p, "ocsp/") {
-			select {
-			case ocspSem <- struct{}{}:
-				defer func() { <-ocspSem }()
-			case <-r.Context().Done():
-				writeOCSP(w, ocsp.TryLaterErrorResponse)
-				return
-			case <-time.After(2 * time.Second):
+			release, ok := acquireOCSP(r.Context(), ocspSem)
+			if !ok {
 				writeOCSP(w, ocsp.TryLaterErrorResponse)
 				return
 			}
+			defer release()
 			handleOCSP(w, r, src, strings.TrimPrefix(p, "ocsp/"))
 			return
 		}
@@ -68,57 +55,84 @@ func NewHandler(src Source) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if p == "" || p == "healthz" {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = w.Write([]byte("ok\n"))
-			return
-		}
+		servePublicGet(w, r, src, p)
+	})
+}
 
-		// CRLs
-		if strings.HasSuffix(p, "-delta.crl") {
-			name := strings.TrimSuffix(p, "-delta.crl")
-			serveCRL(w, r, src, name, true)
-			return
-		}
-		if strings.HasSuffix(p, ".crl") {
-			name := strings.TrimSuffix(p, ".crl")
-			serveCRL(w, r, src, name, false)
-			return
-		}
+func stripBasePath(src Source, p string) string {
+	cfg, err := src.Config()
+	if err != nil || cfg.BaseURL == "" {
+		return p
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil || u.Path == "" || u.Path == "/" {
+		return p
+	}
+	prefix := strings.TrimRight(u.Path, "/")
+	if strings.HasPrefix(p, prefix+"/") {
+		return strings.TrimPrefix(p, prefix)
+	}
+	return p
+}
 
-		// Bundles & certificates
-		var name, format string
-		switch {
-		case strings.HasSuffix(p, "-issued.p7c"):
-			name = strings.TrimSuffix(p, "-issued.p7c")
-			format = "issued-p7c"
-		case strings.HasSuffix(p, ".p7c"):
-			name = strings.TrimSuffix(p, ".p7c")
-			format = "p7c"
-		case strings.HasSuffix(p, ".cer"):
-			name = strings.TrimSuffix(p, ".cer")
-			format = "cer"
-		case strings.HasSuffix(p, ".pem"):
-			name = strings.TrimSuffix(p, ".pem")
-			format = "pem"
-		default:
+func acquireOCSP(ctx context.Context, sem chan struct{}) (func(), bool) {
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	case <-ctx.Done():
+		return nil, false
+	case <-time.After(2 * time.Second):
+		return nil, false
+	}
+}
+
+func servePublicGet(w http.ResponseWriter, r *http.Request, src Source, p string) {
+	if p == "" || p == "healthz" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+		return
+	}
+	if name, ok := strings.CutSuffix(p, "-delta.crl"); ok {
+		serveCRL(w, r, src, name, true)
+		return
+	}
+	if name, ok := strings.CutSuffix(p, ".crl"); ok {
+		serveCRL(w, r, src, name, false)
+		return
+	}
+	name, format, ok := parseBundlePath(p)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	data, filename, ct, err := src.ExportBundle(r.Context(), name, format)
+	if err != nil {
+		if errors.Is(err, ca.ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		data, filename, ct, err := src.ExportBundle(r.Context(), name, format)
-		if err != nil {
-			if errors.Is(err, ca.ErrNotFound) {
-				http.NotFound(w, r)
-				return
-			}
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		_, _ = w.Write(data)
-	})
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(data) //nolint:gosec // binary/PEM CA certificate with X-Content-Type-Options: nosniff
+}
+
+func parseBundlePath(p string) (name, format string, ok bool) {
+	switch {
+	case strings.HasSuffix(p, "-issued.p7c"):
+		return strings.TrimSuffix(p, "-issued.p7c"), "issued-p7c", true
+	case strings.HasSuffix(p, ".p7c"):
+		return strings.TrimSuffix(p, ".p7c"), "p7c", true
+	case strings.HasSuffix(p, ".cer"):
+		return strings.TrimSuffix(p, ".cer"), "cer", true
+	case strings.HasSuffix(p, ".pem"):
+		return strings.TrimSuffix(p, ".pem"), "pem", true
+	default:
+		return "", "", false
+	}
 }
 
 func serveCRL(w http.ResponseWriter, r *http.Request, src Source, name string, delta bool) {
@@ -172,5 +186,5 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, encoded stri
 func writeOCSP(w http.ResponseWriter, resp []byte) {
 	w.Header().Set("Content-Type", "application/ocsp-response")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(resp)
+	_, _ = w.Write(resp) //nolint:gosec // DER-encoded OCSP response with X-Content-Type-Options: nosniff
 }

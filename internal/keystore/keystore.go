@@ -53,7 +53,4 @@ type Provider interface {
 
 	// PutSigner registers a newly created signer in the unlocked cache.
 	PutSigner(name string, s crypto.Signer)
-
-	// Close releases all key material and wipes memory.
-	Close()
 }

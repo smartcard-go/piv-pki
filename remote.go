@@ -18,7 +18,7 @@ import (
 // SerialHex formats a certificate serial number as uppercase hex.
 func SerialHex(n *big.Int) string { return serialHex(n) }
 
-// GenerateKey generates a new private key for algorithm a.
+// Generate creates a new private key for algorithm a.
 func (a Algorithm) Generate() (crypto.Signer, error) { return a.generate() }
 
 // HashFor returns the appropriate digest algorithm for cert's key.
