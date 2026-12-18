@@ -71,6 +71,7 @@ type Querier interface {
 	SetSettingIfAbsent(ctx context.Context, arg SetSettingIfAbsentParams) (int64, error)
 	TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error
 	UpdateAuthorityCRLNumber(ctx context.Context, arg UpdateAuthorityCRLNumberParams) error
+	UpdateAuthorityCert(ctx context.Context, arg UpdateAuthorityCertParams) error
 	UpdateCardActivated(ctx context.Context, arg UpdateCardActivatedParams) error
 	UpdateCardStatus(ctx context.Context, arg UpdateCardStatusParams) error
 	UpdateCardholder(ctx context.Context, arg UpdateCardholderParams) error

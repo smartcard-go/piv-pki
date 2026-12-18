@@ -2,6 +2,7 @@
 package ca
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,8 +52,9 @@ var (
 type Config struct {
 	pki.Config
 
-	PolicyArc       string `json:"policy_arc,omitempty"`
-	CRLValidityDays int    `json:"crl_validity_days,omitempty"`
+	PolicyArc           string   `json:"policy_arc,omitempty"`
+	CRLValidityDays     int      `json:"crl_validity_days,omitempty"`
+	AttestationRootsPEM []string `json:"attestation_roots_pem,omitempty"`
 }
 
 func (c *Config) crlValidity() time.Duration {
@@ -148,6 +151,9 @@ func (e *Engine) Config() (*Config, error) {
 	if e.cfg.OCSPResponders != nil {
 		cp.OCSPResponders = make(map[string]string, len(e.cfg.OCSPResponders))
 		maps.Copy(cp.OCSPResponders, e.cfg.OCSPResponders)
+	}
+	if e.cfg.AttestationRootsPEM != nil {
+		cp.AttestationRootsPEM = slices.Clone(e.cfg.AttestationRootsPEM)
 	}
 	return &cp, nil
 }
@@ -565,6 +571,128 @@ func (e *Engine) SignOfflineCSR(ctx context.Context, csrPEM, role string, validi
 	serial = pki.SerialHex(cert.SerialNumber)
 	e.auditLocked(ctx, actor, "ca.sign_offline_csr", "certificate", serial, cert.Subject.String())
 	return encodeCertPEM(cert.Raw), serial, nil
+}
+
+// ImportIssuingCert imports an offline-signed certificate for a pending Issuing
+// CA, verifies it matches the stored private key and chains to its issuer root,
+// and bootstraps the Content Signing certificate, delegated OCSP responder, and
+// initial Issuing CA CRL.
+func (e *Engine) ImportIssuingCert(ctx context.Context, name, certPEM, actor string) (issuing sqlcgen.Authority, created []sqlcgen.Authority, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "issuing"
+	}
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return sqlcgen.Authority{}, nil, fmt.Errorf("ca: parse issuing cert: %w", err)
+	}
+	if !cert.IsCA {
+		return sqlcgen.Authority{}, nil, errors.New("ca: imported certificate must have basicConstraints CA=true")
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.requireUnlockedLocked(); err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+	la, ok := e.authorities[name]
+	if !ok || la.signer == nil {
+		return sqlcgen.Authority{}, nil, fmt.Errorf("ca: issuing authority %q not found or has no private key", name)
+	}
+	if err := verifyCertMatchesKeyAndIssuer(cert, la.signer.Public(), e.authorities[la.row.Issuer]); err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+
+	now := e.now()
+	pemStr := encodeCertPEM(cert.Raw)
+	serial := pki.SerialHex(cert.SerialNumber)
+	notBefore := cert.NotBefore.UTC().Format(time.RFC3339)
+	notAfter := cert.NotAfter.UTC().Format(time.RFC3339)
+	if err := e.q.UpdateAuthorityCert(ctx, sqlcgen.UpdateAuthorityCertParams{
+		CertPem:   pemStr,
+		Serial:    serial,
+		NotBefore: notBefore,
+		NotAfter:  notAfter,
+		Name:      name,
+	}); err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+	if err := e.recordCertificateLocked(ctx, cert, la.row.Issuer, la.row.Role, "", ""); err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+	la.cert = cert
+	la.row.CertPem = pemStr
+	la.row.Serial = serial
+	la.row.NotBefore = notBefore
+	la.row.NotAfter = notAfter
+
+	created, err = e.bootstrapIssuingDependentsLocked(ctx, la, now)
+	if err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+	if err := e.buildCRLLocked(ctx, la, false, now); err != nil {
+		return sqlcgen.Authority{}, nil, err
+	}
+	e.auditLocked(ctx, actor, "ca.import_issuing_cert", "authority", name, "serial="+serial)
+	return la.row, created, nil
+}
+
+func verifyCertMatchesKeyAndIssuer(cert *x509.Certificate, pub crypto.PublicKey, issuer *loadedAuthority) error {
+	wantSPKI, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return fmt.Errorf("ca: marshal stored public key: %w", err)
+	}
+	gotSPKI, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil {
+		return fmt.Errorf("ca: marshal cert public key: %w", err)
+	}
+	if !bytes.Equal(wantSPKI, gotSPKI) {
+		return errors.New("ca: imported certificate public key does not match stored issuing CA key")
+	}
+	if issuer == nil || issuer.cert == nil {
+		return errors.New("ca: issuer root certificate not found")
+	}
+	if err := cert.CheckSignatureFrom(issuer.cert); err != nil {
+		return fmt.Errorf("ca: certificate is not signed by %s: %w", issuer.row.Name, err)
+	}
+	return nil
+}
+
+func (e *Engine) bootstrapIssuingDependentsLocked(ctx context.Context, la *loadedAuthority, now time.Time) ([]sqlcgen.Authority, error) {
+	var created []sqlcgen.Authority
+	csName := e.cfg.ContentSigning
+	if csName == "" {
+		csName = "content-signing"
+		e.cfg.ContentSigning = csName
+	}
+	if _, exists := e.authorities[csName]; !exists {
+		csKey, err := e.cfg.Algorithms.CA.Generate()
+		if err != nil {
+			return nil, err
+		}
+		csTmpl := e.cfg.ContentSigningTemplate(csName, la.row.Name, now)
+		csCert, err := pki.SignCertificate(csTmpl, la.cert, csKey.Public(), la.signer)
+		if err != nil {
+			return nil, err
+		}
+		csLA, err := e.storeAuthorityLocked(ctx, csName, pki.RoleContentSigning, la.row.Name, e.cfg.Algorithms.CA, csCert, csKey, nil, now)
+		if err != nil {
+			return nil, err
+		}
+		e.authorities[csName] = csLA
+		created = append(created, csLA.row)
+	}
+	if e.cfg.OCSPResponders == nil {
+		e.cfg.OCSPResponders = map[string]string{}
+	}
+	if _, exists := e.cfg.OCSPResponders[la.row.Name]; !exists {
+		ocspRow, err := e.rotateOCSPLocked(ctx, la.row.Name, now, "system")
+		if err != nil {
+			return nil, err
+		}
+		created = append(created, ocspRow)
+	}
+	return created, nil
 }
 
 // ListAuthorities returns all authorities ordered by creation time.

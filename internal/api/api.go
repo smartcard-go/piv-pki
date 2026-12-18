@@ -494,6 +494,29 @@ func (s *Server) SignOfflineCSR(ctx context.Context, req *v1.SignOfflineCSRReque
 	return &v1.SignOfflineCSRResponse{CertPem: pemStr, Serial: serial}, nil
 }
 
+func (s *Server) ImportIssuingCert(ctx context.Context, req *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error) {
+	issuing, created, err := s.ca.ImportIssuingCert(ctx, req.GetName(), req.GetCertPem(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	out := make([]*v1.Authority, 0, len(created))
+	for i := range created {
+		out = append(out, toProtoAuthority(&created[i]))
+	}
+	return &v1.ImportIssuingCertResponse{
+		Issuing:     toProtoAuthority(&issuing),
+		Authorities: out,
+	}, nil
+}
+
+func (s *Server) SetAttestationRoots(ctx context.Context, req *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error) {
+	cfg, err := s.ca.SetAttestationRoots(ctx, req.GetRootsPem(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return toProtoConfig(cfg), nil
+}
+
 func (s *Server) ExportBundle(ctx context.Context, req *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error) {
 	data, filename, ct, err := s.ca.ExportBundle(ctx, req.GetCaName(), req.GetFormat())
 	if err != nil {
@@ -668,6 +691,7 @@ func (s *Server) CreateEnrollmentToken(ctx context.Context, req *v1.CreateEnroll
 		IssueCVC:            req.GetIssueCvc(),
 		IncludeFacial:       req.GetIncludeFacial(),
 		IncludeFingerprints: req.GetIncludeFingerprints(),
+		RequireAttestation:  req.GetRequireAttestation(),
 		TTLMinutes:          req.GetTtlMinutes(),
 		Actor:               authFromCtx(ctx).subject,
 	})
@@ -734,6 +758,7 @@ func (s *Server) GetEnrollment(ctx context.Context, req *v1.EnrollmentTokenReque
 		IssueCvc:            plan.Token.IssueCvc != 0,
 		IncludeFacial:       plan.Token.IncludeFacial != 0,
 		IncludeFingerprints: plan.Token.IncludeFingerprints != 0,
+		RequireAttestation:  plan.Token.RequireAttestation != 0,
 		KeyAlgorithm:        plan.KeyAlgorithm,
 		MaxObjectSize:       plan.MaxObjectSize,
 	}, nil
@@ -743,9 +768,10 @@ func (s *Server) SubmitPublicKeys(ctx context.Context, req *v1.SubmitPublicKeysR
 	inputs := make([]ca.SlotKeyInput, 0, len(req.GetKeys()))
 	for _, k := range req.GetKeys() {
 		inputs = append(inputs, ca.SlotKeyInput{
-			Slot:           k.GetSlot(),
-			SPKIDER:        k.GetSpkiDer(),
-			AttestationDER: k.GetAttestationDer(),
+			Slot:                k.GetSlot(),
+			SPKIDER:             k.GetSpkiDer(),
+			AttestationDER:      k.GetAttestationDer(),
+			AttestationChainDER: k.GetAttestationChainDer(),
 		})
 	}
 	art, err := s.ca.SubmitPublicKeys(ctx, req.GetToken(), inputs, req.GetSmSpkiDer(), req.GetMaxObjectSize())
@@ -904,17 +930,18 @@ func toProtoConfig(c *ca.Config) *v1.PKIConfig {
 	ag, _ := strconv.ParseInt(c.FASCN.AgencyCode, 10, 32)
 	sy, _ := strconv.ParseInt(c.FASCN.SystemCode, 10, 32)
 	return &v1.PKIConfig{
-		Profile:          c.Profile.String(),
-		Organization:     c.Organization,
-		Country:          c.Country,
-		BaseUrl:          c.BaseURL,
-		PolicyArc:        c.PolicyArc,
-		AgencyCode:       int32(ag),
-		SystemCode:       int32(sy),
-		IssuingCa:        c.IssuingCA,
-		ContentSigning:   c.ContentSigning,
-		CardValidityDays: clampInt32(int64(c.Validity.Card)),
-		CrlValidityDays:  clampInt32(int64(c.CRLValidityDays)),
+		Profile:             c.Profile.String(),
+		Organization:        c.Organization,
+		Country:             c.Country,
+		BaseUrl:             c.BaseURL,
+		PolicyArc:           c.PolicyArc,
+		AgencyCode:          int32(ag),
+		SystemCode:          int32(sy),
+		IssuingCa:           c.IssuingCA,
+		ContentSigning:      c.ContentSigning,
+		CardValidityDays:    clampInt32(int64(c.Validity.Card)),
+		CrlValidityDays:     clampInt32(int64(c.CRLValidityDays)),
+		AttestationRootsPem: slices.Clone(c.AttestationRootsPEM),
 	}
 }
 
@@ -1017,6 +1044,7 @@ func toProtoEnrollToken(t *sqlcgen.EnrollmentToken) *v1.EnrollmentToken {
 		IssueCvc:            t.IssueCvc != 0,
 		IncludeFacial:       t.IncludeFacial != 0,
 		IncludeFingerprints: t.IncludeFingerprints != 0,
+		RequireAttestation:  t.RequireAttestation != 0,
 		ExpiresAt:           t.ExpiresAt,
 		UsedAt:              t.UsedAt.String,
 		RevokedAt:           t.RevokedAt.String,

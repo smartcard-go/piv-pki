@@ -25,6 +25,9 @@ SELECT * FROM authorities ORDER BY created_at ASC;
 -- name: UpdateAuthorityCRLNumber :exec
 UPDATE authorities SET crl_number = ? WHERE name = ?;
 
+-- name: UpdateAuthorityCert :exec
+UPDATE authorities SET cert_pem = ?, serial = ?, not_before = ?, not_after = ? WHERE name = ?;
+
 -- name: RevokeAuthority :exec
 UPDATE authorities SET revoked_at = ?, revocation_reason = ? WHERE name = ? AND revoked_at IS NULL;
 
@@ -131,8 +134,8 @@ UPDATE escrowed_keys SET recovered_at = ? WHERE id = ?;
 
 -- Enrollment Tokens
 -- name: InsertEnrollmentToken :exec
-INSERT INTO enrollment_tokens (id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO enrollment_tokens (id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, require_attestation, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetEnrollmentTokenByHash :one
 SELECT * FROM enrollment_tokens WHERE token_hash = ?;

@@ -37,6 +37,7 @@ type CreateEnrollmentTokenParams struct {
 	IssueCVC            bool
 	IncludeFacial       bool
 	IncludeFingerprints bool
+	RequireAttestation  bool
 	TTLMinutes          int32
 	Actor               string
 }
@@ -76,6 +77,7 @@ func (e *Engine) CreateEnrollmentToken(ctx context.Context, p CreateEnrollmentTo
 		IssueCvc:            boolInt(p.IssueCVC),
 		IncludeFacial:       boolInt(p.IncludeFacial),
 		IncludeFingerprints: boolInt(p.IncludeFingerprints),
+		RequireAttestation:  boolInt(p.RequireAttestation),
 		ExpiresAt:           now.Add(time.Duration(ttl) * time.Minute).Format(time.RFC3339),
 		CreatedAt:           now.Format(time.RFC3339),
 	}
@@ -88,6 +90,7 @@ func (e *Engine) CreateEnrollmentToken(ctx context.Context, p CreateEnrollmentTo
 		IssueCvc:            row.IssueCvc,
 		IncludeFacial:       row.IncludeFacial,
 		IncludeFingerprints: row.IncludeFingerprints,
+		RequireAttestation:  row.RequireAttestation,
 		ExpiresAt:           row.ExpiresAt,
 		CreatedAt:           row.CreatedAt,
 	}); err != nil {
@@ -167,9 +170,10 @@ func (e *Engine) GetEnrollment(ctx context.Context, secret string) (*EnrollmentP
 
 // SlotKeyInput is a public key generated on the PIV card (SPKI DER).
 type SlotKeyInput struct {
-	Slot           string
-	SPKIDER        []byte
-	AttestationDER []byte
+	Slot                string
+	SPKIDER             []byte
+	AttestationDER      []byte
+	AttestationChainDER [][]byte
 }
 
 // IssuedSlotArtifact is the signed certificate (and optional escrowed PKCS#8 key).
@@ -252,10 +256,14 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 	}
 
 	out := &IssuedArtifacts{}
+	attested := 0
 	for slotName := range strings.SplitSeq(tok.SlotsCsv, ",") {
-		art, err := e.issueSlotCertLocked(ctx, slotName, tok.Escrow9d != 0, bySlot, ch, &card, &holder, issuer, now)
+		art, wasAttested, err := e.issueSlotCertLocked(ctx, slotName, tok.Escrow9d != 0, tok.RequireAttestation != 0, bySlot, ch, &card, &holder, issuer, now)
 		if err != nil {
 			return nil, err
+		}
+		if wasAttested {
+			attested++
 		}
 		out.Slots = append(out.Slots, art)
 	}
@@ -276,7 +284,8 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 		cvcDER:   out.CVCDER,
 		expires:  now.Add(time.Hour),
 	}
-	e.auditLocked(ctx, "enrollment:"+tok.ID[:8], "enrollment.issue", "card", card.CardUuid, fmt.Sprintf("slots=%d escrow=%v cvc=%v", len(out.Slots), tok.Escrow9d != 0, len(out.CVCDER) > 0))
+	e.auditLocked(ctx, "enrollment:"+tok.ID[:8], "enrollment.issue", "card", card.CardUuid,
+		fmt.Sprintf("slots=%d attested=%d escrow=%v cvc=%v", len(out.Slots), attested, tok.Escrow9d != 0, len(out.CVCDER) > 0))
 	return out, nil
 }
 
@@ -295,62 +304,40 @@ func indexSlotKeys(keys []SlotKeyInput) (map[string]SlotKeyInput, error) {
 func (e *Engine) issueSlotCertLocked(
 	ctx context.Context,
 	slotName string,
-	escrow9D bool,
+	escrow9D, requireAttestation bool,
 	bySlot map[string]SlotKeyInput,
 	ch *pki.Cardholder,
 	card *sqlcgen.Card,
 	holder *sqlcgen.Cardholder,
 	issuer *loadedAuthority,
 	now time.Time,
-) (IssuedSlotArtifact, error) {
+) (IssuedSlotArtifact, bool, error) {
 	sl, err := parseSlot(slotName)
 	if err != nil {
-		return IssuedSlotArtifact{}, err
+		return IssuedSlotArtifact{}, false, err
 	}
-	var pub crypto.PublicKey
-	var escrowedPrivDER []byte
-	var escrowedSigner crypto.Signer
-
-	if sl == piv.SlotKeyManagement && escrow9D {
-		k, err := e.cfg.Algorithms.Card.Generate()
-		if err != nil {
-			return IssuedSlotArtifact{}, fmt.Errorf("ca: generate escrowed 9d: %w", err)
-		}
-		der, err := x509.MarshalPKCS8PrivateKey(k)
-		if err != nil {
-			return IssuedSlotArtifact{}, err
-		}
-		pub = k.Public()
-		escrowedPrivDER = der
-		escrowedSigner = k
-	} else {
-		in, ok := bySlot[slotName]
-		if !ok {
-			return IssuedSlotArtifact{}, fmt.Errorf("ca: missing public key for slot %s", slotName)
-		}
-		pub, err = x509.ParsePKIXPublicKey(in.SPKIDER)
-		if err != nil {
-			return IssuedSlotArtifact{}, fmt.Errorf("ca: parse slot %s SPKI: %w", slotName, err)
-		}
+	pub, escrowedPrivDER, escrowedSigner, attested, err := e.resolveSlotKey(sl, slotName, escrow9D, requireAttestation, bySlot, now)
+	if err != nil {
+		return IssuedSlotArtifact{}, false, err
 	}
 
 	tmpl, err := e.cfg.CardTemplate(sl, pub, ch, issuer.row.Name, now)
 	if err != nil {
-		return IssuedSlotArtifact{}, fmt.Errorf("ca: template %s: %w", slotName, err)
+		return IssuedSlotArtifact{}, false, fmt.Errorf("ca: template %s: %w", slotName, err)
 	}
 	cert, err := pki.SignCertificate(tmpl, issuer.cert, pub, issuer.signer)
 	if err != nil {
-		return IssuedSlotArtifact{}, fmt.Errorf("ca: sign %s: %w", slotName, err)
+		return IssuedSlotArtifact{}, false, fmt.Errorf("ca: sign %s: %w", slotName, err)
 	}
 	serial := pki.SerialHex(cert.SerialNumber)
 	if err := e.recordCertificateLocked(ctx, cert, issuer.row.Name, slotName, card.CardUuid, holder.ID); err != nil {
-		return IssuedSlotArtifact{}, err
+		return IssuedSlotArtifact{}, false, err
 	}
 
 	if escrowedSigner != nil {
 		wrapped, err := e.ks.Wrap(escrowedSigner)
 		if err != nil {
-			return IssuedSlotArtifact{}, fmt.Errorf("ca: wrap escrowed 9d: %w", err)
+			return IssuedSlotArtifact{}, false, fmt.Errorf("ca: wrap escrowed 9d: %w", err)
 		}
 		if err := e.q.InsertEscrowedKey(ctx, sqlcgen.InsertEscrowedKeyParams{
 			ID:            uuid.NewV4().String(),
@@ -362,7 +349,7 @@ func (e *Engine) issueSlotCertLocked(
 			WrappedKeyPem: string(wrapped),
 			CreatedAt:     now.Format(time.RFC3339),
 		}); err != nil {
-			return IssuedSlotArtifact{}, err
+			return IssuedSlotArtifact{}, false, err
 		}
 	}
 
@@ -371,7 +358,45 @@ func (e *Engine) issueSlotCertLocked(
 		CertDER:            cert.Raw,
 		Serial:             serial,
 		PrivateKeyPKCS8DER: escrowedPrivDER,
-	}, nil
+	}, attested, nil
+}
+
+func (e *Engine) resolveSlotKey(
+	sl piv.Slot,
+	slotName string,
+	escrow9D, requireAttestation bool,
+	bySlot map[string]SlotKeyInput,
+	now time.Time,
+) (pub crypto.PublicKey, escrowedPrivDER []byte, escrowedSigner crypto.Signer, attested bool, err error) {
+	if sl == piv.SlotKeyManagement && escrow9D {
+		k, err := e.cfg.Algorithms.Card.Generate()
+		if err != nil {
+			return nil, nil, nil, false, fmt.Errorf("ca: generate escrowed 9d: %w", err)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			return nil, nil, nil, false, err
+		}
+		return k.Public(), der, k, false, nil
+	}
+	in, ok := bySlot[slotName]
+	if !ok {
+		return nil, nil, nil, false, fmt.Errorf("ca: missing public key for slot %s", slotName)
+	}
+	pub, err = x509.ParsePKIXPublicKey(in.SPKIDER)
+	if err != nil {
+		return nil, nil, nil, false, fmt.Errorf("ca: parse slot %s SPKI: %w", slotName, err)
+	}
+	if requireAttestation && len(in.AttestationDER) == 0 {
+		return nil, nil, nil, false, fmt.Errorf("ca: hardware attestation required for slot %s", slotName)
+	}
+	if len(in.AttestationDER) > 0 {
+		if err := verifySlotAttestation(slotName, in.SPKIDER, in.AttestationDER, in.AttestationChainDER, e.cfg.AttestationRootsPEM, now); err != nil {
+			return nil, nil, nil, false, err
+		}
+		attested = true
+	}
+	return pub, nil, nil, attested, nil
 }
 
 func buildCardObjects(

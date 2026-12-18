@@ -71,6 +71,12 @@ const (
 	PKIServiceListCRLsProcedure = "/pivpki.v1.PKIService/ListCRLs"
 	// PKIServiceSignOfflineCSRProcedure is the procedure name of the PKIService's SignOfflineCSR RPC.
 	PKIServiceSignOfflineCSRProcedure = "/pivpki.v1.PKIService/SignOfflineCSR"
+	// PKIServiceImportIssuingCertProcedure is the procedure name of the PKIService's ImportIssuingCert
+	// RPC.
+	PKIServiceImportIssuingCertProcedure = "/pivpki.v1.PKIService/ImportIssuingCert"
+	// PKIServiceSetAttestationRootsProcedure is the procedure name of the PKIService's
+	// SetAttestationRoots RPC.
+	PKIServiceSetAttestationRootsProcedure = "/pivpki.v1.PKIService/SetAttestationRoots"
 	// PKIServiceExportBundleProcedure is the procedure name of the PKIService's ExportBundle RPC.
 	PKIServiceExportBundleProcedure = "/pivpki.v1.PKIService/ExportBundle"
 	// CardholderServiceListCardholdersProcedure is the procedure name of the CardholderService's
@@ -510,6 +516,20 @@ var (
 			Procedure:  PKIServiceSignOfflineCSRProcedure,
 		}
 	})
+	pKIServiceImportIssuingCertSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("ImportIssuingCert"),
+			Procedure:  PKIServiceImportIssuingCertProcedure,
+		}
+	})
+	pKIServiceSetAttestationRootsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("SetAttestationRoots"),
+			Procedure:  PKIServiceSetAttestationRootsProcedure,
+		}
+	})
 	pKIServiceExportBundleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -530,6 +550,8 @@ type PKIServiceClient interface {
 	RegenerateCRLs(context.Context, *v1.Empty) (*v1.Empty, error)
 	ListCRLs(context.Context, *v1.Empty) (*v1.ListCRLsResponse, error)
 	SignOfflineCSR(context.Context, *v1.SignOfflineCSRRequest) (*v1.SignOfflineCSRResponse, error)
+	ImportIssuingCert(context.Context, *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error)
+	SetAttestationRoots(context.Context, *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error)
 	ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error)
 }
 
@@ -550,6 +572,8 @@ type PKIServiceHandler interface {
 	RegenerateCRLs(context.Context, *v1.Empty) (*v1.Empty, error)
 	ListCRLs(context.Context, *v1.Empty) (*v1.ListCRLsResponse, error)
 	SignOfflineCSR(context.Context, *v1.SignOfflineCSRRequest) (*v1.SignOfflineCSRResponse, error)
+	ImportIssuingCert(context.Context, *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error)
+	SetAttestationRoots(context.Context, *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error)
 	ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error)
 }
 
@@ -566,6 +590,8 @@ func RegisterPKIServiceHandler(server *connect.Server, svc PKIServiceHandler) {
 		connect.Method{Spec: pKIServiceRegenerateCRLsSpec(), Handler: adapter.regenerateCRLs},
 		connect.Method{Spec: pKIServiceListCRLsSpec(), Handler: adapter.listCRLs},
 		connect.Method{Spec: pKIServiceSignOfflineCSRSpec(), Handler: adapter.signOfflineCSR},
+		connect.Method{Spec: pKIServiceImportIssuingCertSpec(), Handler: adapter.importIssuingCert},
+		connect.Method{Spec: pKIServiceSetAttestationRootsSpec(), Handler: adapter.setAttestationRoots},
 		connect.Method{Spec: pKIServiceExportBundleSpec(), Handler: adapter.exportBundle},
 	)
 }
@@ -607,6 +633,14 @@ func (UnimplementedPKIServiceHandler) ListCRLs(context.Context, *v1.Empty) (*v1.
 
 func (UnimplementedPKIServiceHandler) SignOfflineCSR(context.Context, *v1.SignOfflineCSRRequest) (*v1.SignOfflineCSRResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.SignOfflineCSR is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) ImportIssuingCert(context.Context, *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ImportIssuingCert is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) SetAttestationRoots(context.Context, *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.SetAttestationRoots is not implemented")
 }
 
 func (UnimplementedPKIServiceHandler) ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error) {
@@ -684,6 +718,22 @@ func (c *pKIServiceClient) ListCRLs(ctx context.Context, req *v1.Empty) (*v1.Lis
 func (c *pKIServiceClient) SignOfflineCSR(ctx context.Context, req *v1.SignOfflineCSRRequest) (*v1.SignOfflineCSRResponse, error) {
 	var res v1.SignOfflineCSRResponse
 	if err := c.client.CallUnary(ctx, pKIServiceSignOfflineCSRSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) ImportIssuingCert(ctx context.Context, req *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error) {
+	var res v1.ImportIssuingCertResponse
+	if err := c.client.CallUnary(ctx, pKIServiceImportIssuingCertSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) SetAttestationRoots(ctx context.Context, req *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error) {
+	var res v1.PKIConfig
+	if err := c.client.CallUnary(ctx, pKIServiceSetAttestationRootsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -801,6 +851,30 @@ func (h pKIServiceHandler) signOfflineCSR(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.SignOfflineCSR(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) importIssuingCert(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImportIssuingCertRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ImportIssuingCert(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) setAttestationRoots(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetAttestationRootsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAttestationRoots(ctx, &req)
 	if err != nil {
 		return err
 	}

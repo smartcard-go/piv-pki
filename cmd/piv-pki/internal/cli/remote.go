@@ -439,16 +439,59 @@ func (a *App) installRecoveredCert(cmd *cobra.Command, slotStr, adminAlgStr stri
 	if adminAlgStr != "" {
 		alg = administrationAlgorithms[strings.ToLower(adminAlgStr)]
 	}
+	slot := piv.Slot(byte(v))
+	var onCard int
 	if err := a.withCard(cmd.Context(), func(_ pcsc.Reader, card *piv.Card) error {
 		if err := authenticateAdmin(cmd.Context(), card, adminKey, alg); err != nil {
 			return err
 		}
-		return card.PutCertificate(cmd.Context(), piv.Slot(byte(v)), cert) //nolint:gosec // bitSize=8
+		if err := card.PutCertificate(cmd.Context(), slot, cert); err != nil {
+			return err
+		}
+		var err error
+		onCard, err = updateKeyHistory(cmd.Context(), card, slot)
+		return err
 	}); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Installed certificate %s into slot %s\n", serial, slotStr)
+	if onCard > 0 {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated Key History Object (5FC10C): %d on-card retired certificate(s)\n", onCard)
+	}
 	return nil
+}
+
+// updateKeyHistory updates the PIV Key History Object (5FC10C) when a
+// certificate is installed in a retired key management slot (0x82..0x95).
+func updateKeyHistory(ctx context.Context, card *piv.Card, slot piv.Slot) (int, error) {
+	if slot < 0x82 || slot > 0x95 {
+		return 0, nil
+	}
+	kh, err := card.Get[piv.KeyHistory](ctx)
+	if err != nil {
+		if !errors.Is(err, piv.ErrNotFound) {
+			return 0, fmt.Errorf("read Key History Object: %w", err)
+		}
+		kh = &piv.KeyHistory{}
+	}
+	needed := int(slot) - 0x82 + 1
+	if needed > kh.OnCardCerts {
+		kh.OnCardCerts = needed
+	}
+	if kh.OnCardCerts+kh.OffCardCerts > 20 {
+		kh.OffCardCerts = 20 - kh.OnCardCerts
+		if kh.OffCardCerts == 0 {
+			kh.OffCardCertURL = ""
+		}
+	}
+	raw, err := kh.MarshalBinary()
+	if err != nil {
+		return 0, fmt.Errorf("encode Key History Object: %w", err)
+	}
+	if err := card.PutObject(ctx, piv.ObjectKeyHistory, raw); err != nil {
+		return 0, fmt.Errorf("write Key History Object: %w", err)
+	}
+	return kh.OnCardCerts, nil
 }
 
 func (a *App) rootCmd() *cobra.Command {
@@ -456,8 +499,50 @@ func (a *App) rootCmd() *cobra.Command {
 		Use:   "root",
 		Short: "offline air-gapped Root CA helpers",
 	}
-	root.AddCommand(a.rootInitCmd(), a.rootSignCSRCmd())
+	root.AddCommand(a.rootInitCmd(), a.rootSignCSRCmd(), a.rootImportCertCmd())
 	return root
+}
+
+func (a *App) rootImportCertCmd() *cobra.Command {
+	var (
+		name     string
+		certPath string
+	)
+	cmd := &cobra.Command{
+		Use:   "import-cert",
+		Short: "import an offline-signed Issuing CA certificate into piv-pki-server",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if certPath == "" {
+				return clierr.Usage("--cert is required")
+			}
+			pemBytes, err := os.ReadFile(certPath)
+			if err != nil {
+				return err
+			}
+			cc, err := a.rpcClient(true)
+			if err != nil {
+				return err
+			}
+			resp, err := pivpkiv1connect.NewPKIServiceClient(cc).ImportIssuingCert(cmd.Context(), &v1.ImportIssuingCertRequest{
+				Name:    name,
+				CertPem: string(pemBytes),
+			})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported Issuing CA %s (serial %s)\n",
+				resp.GetIssuing().GetName(), resp.GetIssuing().GetSerial())
+			for _, extra := range resp.GetAuthorities() {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  bootstrapped %s (%s, serial %s)\n",
+					extra.GetName(), extra.GetRole(), extra.GetSerial())
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "issuing", "authority name")
+	cmd.Flags().StringVar(&certPath, "cert", "issuing.pem", "signed Issuing CA certificate PEM")
+	return cmd
 }
 
 func (a *App) rootInitCmd() *cobra.Command {

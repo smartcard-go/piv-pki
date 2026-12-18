@@ -15,6 +15,7 @@
 	let escrow9d = $state(false);
 	let issueCvc = $state(false);
 	let includeFacial = $state(true);
+	let requireAttestation = $state(false);
 	let ttlMinutes = $state(30);
 	let tokenSecret = $state('');
 
@@ -46,6 +47,7 @@
 				escrow9d,
 				issueCvc,
 				includeFacial,
+				requireAttestation,
 				ttlMinutes
 			});
 			tokenSecret = res.secret;
@@ -133,6 +135,7 @@
 					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={escrow9d} /> Escrow 9D key</label>
 					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={issueCvc} /> Issue SM CVC</label>
 					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={includeFacial} /> Include facial image</label>
+					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={requireAttestation} /> Require attestation</label>
 					<label class="flex items-center gap-2">TTL (min): <input type="number" bind:value={ttlMinutes} min="1" max="1440" class="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-white" /></label>
 				</div>
 				<button onclick={createToken} disabled={busy || slots.length === 0} class="w-full rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">

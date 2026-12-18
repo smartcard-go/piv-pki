@@ -234,7 +234,7 @@ func (q *Queries) GetCertificateByFingerprint(ctx context.Context, sha256Fingerp
 }
 
 const getEnrollmentTokenByHash = `-- name: GetEnrollmentTokenByHash :one
-SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at FROM enrollment_tokens WHERE token_hash = ?
+SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at, require_attestation FROM enrollment_tokens WHERE token_hash = ?
 `
 
 func (q *Queries) GetEnrollmentTokenByHash(ctx context.Context, tokenHash string) (EnrollmentToken, error) {
@@ -254,6 +254,7 @@ func (q *Queries) GetEnrollmentTokenByHash(ctx context.Context, tokenHash string
 		&i.RevokedAt,
 		&i.CreatedAt,
 		&i.IssuedAt,
+		&i.RequireAttestation,
 	)
 	return i, err
 }
@@ -573,8 +574,8 @@ func (q *Queries) InsertCertificate(ctx context.Context, arg InsertCertificatePa
 }
 
 const insertEnrollmentToken = `-- name: InsertEnrollmentToken :exec
-INSERT INTO enrollment_tokens (id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO enrollment_tokens (id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, require_attestation, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertEnrollmentTokenParams struct {
@@ -586,6 +587,7 @@ type InsertEnrollmentTokenParams struct {
 	IssueCvc            int64  `json:"issue_cvc"`
 	IncludeFacial       int64  `json:"include_facial"`
 	IncludeFingerprints int64  `json:"include_fingerprints"`
+	RequireAttestation  int64  `json:"require_attestation"`
 	ExpiresAt           string `json:"expires_at"`
 	CreatedAt           string `json:"created_at"`
 }
@@ -601,6 +603,7 @@ func (q *Queries) InsertEnrollmentToken(ctx context.Context, arg InsertEnrollmen
 		arg.IssueCvc,
 		arg.IncludeFacial,
 		arg.IncludeFingerprints,
+		arg.RequireAttestation,
 		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
@@ -987,7 +990,7 @@ func (q *Queries) ListCertificatesByCard(ctx context.Context, cardUuid string) (
 }
 
 const listEnrollmentTokens = `-- name: ListEnrollmentTokens :many
-SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at FROM enrollment_tokens ORDER BY created_at DESC
+SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at, require_attestation FROM enrollment_tokens ORDER BY created_at DESC
 `
 
 func (q *Queries) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
@@ -1013,6 +1016,7 @@ func (q *Queries) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, 
 			&i.RevokedAt,
 			&i.CreatedAt,
 			&i.IssuedAt,
+			&i.RequireAttestation,
 		); err != nil {
 			return nil, err
 		}
@@ -1363,6 +1367,29 @@ type UpdateAuthorityCRLNumberParams struct {
 
 func (q *Queries) UpdateAuthorityCRLNumber(ctx context.Context, arg UpdateAuthorityCRLNumberParams) error {
 	_, err := q.db.ExecContext(ctx, updateAuthorityCRLNumber, arg.CrlNumber, arg.Name)
+	return err
+}
+
+const updateAuthorityCert = `-- name: UpdateAuthorityCert :exec
+UPDATE authorities SET cert_pem = ?, serial = ?, not_before = ?, not_after = ? WHERE name = ?
+`
+
+type UpdateAuthorityCertParams struct {
+	CertPem   string `json:"cert_pem"`
+	Serial    string `json:"serial"`
+	NotBefore string `json:"not_before"`
+	NotAfter  string `json:"not_after"`
+	Name      string `json:"name"`
+}
+
+func (q *Queries) UpdateAuthorityCert(ctx context.Context, arg UpdateAuthorityCertParams) error {
+	_, err := q.db.ExecContext(ctx, updateAuthorityCert,
+		arg.CertPem,
+		arg.Serial,
+		arg.NotBefore,
+		arg.NotAfter,
+		arg.Name,
+	)
 	return err
 }
 

@@ -86,6 +86,8 @@ service PKIService {
   rpc RegenerateCRLs(Empty) returns (Empty);
   rpc ListCRLs(Empty) returns (ListCRLsResponse);
   rpc SignOfflineCSR(SignOfflineCSRRequest) returns (SignOfflineCSRResponse);
+  rpc ImportIssuingCert(ImportIssuingCertRequest) returns (ImportIssuingCertResponse);
+  rpc SetAttestationRoots(SetAttestationRootsRequest) returns (PKIConfig);
   rpc ExportBundle(ExportBundleRequest) returns (ExportBundleResponse);
 }
 
@@ -117,6 +119,7 @@ message PKIConfig {
   string content_signing = 9;
   int32 card_validity_days = 10;
   int32 crl_validity_days = 11;
+  repeated string attestation_roots_pem = 12;
 }
 
 message InitPKIRequest {
@@ -189,6 +192,20 @@ message SignOfflineCSRRequest {
 message SignOfflineCSRResponse {
   string cert_pem = 1;
   string serial = 2;
+}
+
+message ImportIssuingCertRequest {
+  string name = 1; // defaults to "issuing"
+  string cert_pem = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message ImportIssuingCertResponse {
+  Authority issuing = 1;
+  repeated Authority authorities = 2;
+}
+
+message SetAttestationRootsRequest {
+  repeated string roots_pem = 1;
 }
 
 message ExportBundleRequest {
@@ -338,6 +355,7 @@ message EnrollmentToken {
   string used_at = 9;
   string revoked_at = 10;
   string created_at = 11;
+  bool require_attestation = 12;
 }
 
 message CreateEnrollmentTokenRequest {
@@ -348,6 +366,7 @@ message CreateEnrollmentTokenRequest {
   bool include_facial = 5;
   bool include_fingerprints = 6;
   int32 ttl_minutes = 7; // default 30
+  bool require_attestation = 8;
 }
 
 message CreateEnrollmentTokenResponse {
@@ -403,12 +422,14 @@ message EnrollmentPlan {
   bool include_fingerprints = 7;
   string key_algorithm = 8; // e.g. "eccp256"
   int32 max_object_size = 9;
+  bool require_attestation = 10;
 }
 
 message SlotPublicKey {
-  string slot = 1;          // "9a", "9c", "9d", "9e"
-  bytes spki_der = 2;       // PKIX SubjectPublicKeyInfo DER
-  bytes attestation_der = 3; // optional card attestation cert
+  string slot = 1;                   // "9a", "9c", "9d", "9e"
+  bytes spki_der = 2;                // PKIX SubjectPublicKeyInfo DER
+  bytes attestation_der = 3;         // optional card attestation leaf cert DER
+  repeated bytes attestation_chain_der = 4; // optional intermediate attestation cert(s) DER
 }
 
 message SubmitPublicKeysRequest {

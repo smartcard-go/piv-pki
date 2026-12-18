@@ -12,11 +12,27 @@
 	let newName = $state('');
 	let makeDefault = $state(false);
 
+	let importName = $state('issuing');
+	let importCertPem = $state('');
+
+	let attestationRootsText = $state('');
+	let attestationRootsCount = $state(0);
+
+	const pendingIssuing = $derived(authorities.filter((a) => a.role === 'issuing' && !a.certPem));
+
 	async function load() {
 		try {
-			const [a, c] = await Promise.all([pkiApi.listAuthorities({}), pkiApi.listCRLs({})]);
+			const [a, c, cfg] = await Promise.all([
+				pkiApi.listAuthorities({}),
+				pkiApi.listCRLs({}),
+				pkiApi.getConfig({})
+			]);
 			authorities = a.authorities;
 			crls = c.crls;
+			attestationRootsCount = cfg.attestationRootsPem.length;
+			attestationRootsText = cfg.attestationRootsPem.join('\n');
+			const firstPending = a.authorities.find((x) => x.role === 'issuing' && !x.certPem);
+			if (firstPending) importName = firstPending.name;
 		} catch (e) {
 			error = errMsg(e);
 		}
@@ -79,6 +95,53 @@
 			busy = false;
 		}
 	}
+
+	async function importIssuing(e: Event) {
+		e.preventDefault();
+		if (!importCertPem.trim()) return;
+		busy = true;
+		error = '';
+		notice = '';
+		try {
+			const res = await pkiApi.importIssuingCert({
+				name: importName || 'issuing',
+				certPem: importCertPem.trim()
+			});
+			importCertPem = '';
+			const extra = res.authorities.map((x) => x.name).join(', ');
+			notice = extra
+				? `Imported certificate for ${res.issuing?.name} and bootstrapped ${extra}.`
+				: `Imported certificate for ${res.issuing?.name}.`;
+			await load();
+		} catch (err) {
+			error = errMsg(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function saveAttestationRoots(e: Event) {
+		e.preventDefault();
+		busy = true;
+		error = '';
+		notice = '';
+		try {
+			const trimmed = attestationRootsText.trim();
+			const cfg = await pkiApi.setAttestationRoots({
+				rootsPem: trimmed ? [trimmed] : []
+			});
+			attestationRootsCount = cfg.attestationRootsPem.length;
+			attestationRootsText = cfg.attestationRootsPem.join('\n');
+			notice =
+				cfg.attestationRootsPem.length > 0
+					? `Saved ${cfg.attestationRootsPem.length} trusted attestation root CA(s).`
+					: 'Cleared trusted attestation roots.';
+		} catch (err) {
+			error = errMsg(err);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <div class="mx-auto max-w-6xl space-y-6">
@@ -94,6 +157,34 @@
 
 	{#if error}<div class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm text-rose-200">{error}</div>{/if}
 	{#if notice}<div class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-200">{notice}</div>{/if}
+
+	{#if pendingIssuing.length > 0}
+		<form onsubmit={importIssuing} class="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
+			<div>
+				<h2 class="text-sm font-semibold text-amber-200">Import Offline-Signed Issuing CA Certificate</h2>
+				<p class="text-xs text-amber-100/80">
+					Sign the Issuing CA CSR with your offline Root CA (<code class="rounded bg-slate-950/60 px-1">piv-pki root sign-csr</code>) and paste the resulting certificate PEM below to activate Content Signing, OCSP, and CRLs.
+				</p>
+			</div>
+			<div class="flex flex-wrap gap-3">
+				<select bind:value={importName} class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
+					{#each pendingIssuing as a}
+						<option value={a.name}>{a.name}</option>
+					{/each}
+				</select>
+			</div>
+			<textarea
+				bind:value={importCertPem}
+				rows="5"
+				required
+				placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+				class="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100"
+			></textarea>
+			<button type="submit" disabled={busy || !importCertPem.trim()} class="rounded-lg bg-amber-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50">
+				Import &amp; Activate Issuing CA
+			</button>
+		</form>
+	{/if}
 
 	<div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/60">
 		<table class="w-full text-left text-sm">
@@ -113,16 +204,19 @@
 						<td class="px-4 py-3 font-medium text-white">
 							{a.name}
 							{#if a.isOffline}<span class="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">OFFLINE</span>{/if}
+							{#if !a.certPem}<span class="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">PENDING CERT</span>{/if}
 						</td>
 						<td class="px-4 py-3 font-mono text-xs text-sky-300">{a.role}</td>
 						<td class="px-4 py-3 text-slate-300">{a.issuer}</td>
 						<td class="px-4 py-3 font-mono text-xs text-slate-400">{a.algorithm}</td>
-						<td class="px-4 py-3 text-xs text-slate-400">{fmtDate(a.notAfter)}</td>
+						<td class="px-4 py-3 text-xs text-slate-400">{a.notAfter ? fmtDate(a.notAfter) : 'Pending'}</td>
 						<td class="px-4 py-3 space-x-2 whitespace-nowrap">
-							<button onclick={() => download(a.name, 'pem')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">PEM</button>
-							<button onclick={() => download(a.name, 'p7c')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">P7C</button>
-							{#if a.role === 'issuing'}
-								<button onclick={() => rotateOCSP(a.name)} disabled={busy} class="rounded border border-sky-700 px-2 py-1 text-xs text-sky-300 hover:bg-sky-900/40">Rotate OCSP</button>
+							{#if a.certPem}
+								<button onclick={() => download(a.name, 'pem')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">PEM</button>
+								<button onclick={() => download(a.name, 'p7c')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">P7C</button>
+								{#if a.role === 'issuing'}
+									<button onclick={() => rotateOCSP(a.name)} disabled={busy} class="rounded border border-sky-700 px-2 py-1 text-xs text-sky-300 hover:bg-sky-900/40">Rotate OCSP</button>
+								{/if}
 							{/if}
 						</td>
 					</tr>
@@ -141,6 +235,29 @@
 			Make default
 		</label>
 		<button type="submit" disabled={busy} class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-sm text-white hover:bg-slate-700">Create</button>
+	</form>
+
+	<form onsubmit={saveAttestationRoots} class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+		<div class="flex items-center justify-between">
+			<div>
+				<h2 class="text-sm font-semibold text-white">Hardware Attestation Trust Anchors</h2>
+				<p class="text-xs text-slate-400">
+					Trusted hardware vendor attestation root CA PEM(s) verified during enrollment when attestation is supplied or required.
+				</p>
+			</div>
+			<span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+				{attestationRootsCount} configured
+			</span>
+		</div>
+		<textarea
+			bind:value={attestationRootsText}
+			rows="4"
+			placeholder="Paste one or more -----BEGIN CERTIFICATE----- PEM blocks (leave blank to clear)..."
+			class="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100"
+		></textarea>
+		<button type="submit" disabled={busy} class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50">
+			Save Attestation Roots
+		</button>
 	</form>
 
 	<section class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/60">
