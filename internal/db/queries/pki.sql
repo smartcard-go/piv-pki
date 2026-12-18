@@ -7,6 +7,10 @@ INSERT INTO settings (key, value, updated_at)
 VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
 
+-- name: SetSettingIfAbsent :execrows
+INSERT OR IGNORE INTO settings (key, value, updated_at)
+VALUES (?, ?, ?);
+
 -- Authorities
 -- name: InsertAuthority :exec
 INSERT INTO authorities (name, role, issuer, algorithm, is_offline, cert_pem, key_pem, serial, not_before, not_after, crl_number, created_at)
@@ -135,6 +139,9 @@ SELECT * FROM enrollment_tokens WHERE token_hash = ?;
 
 -- name: ListEnrollmentTokens :many
 SELECT * FROM enrollment_tokens ORDER BY created_at DESC;
+
+-- name: MarkEnrollmentTokenIssued :execrows
+UPDATE enrollment_tokens SET issued_at = ? WHERE id = ? AND issued_at IS NULL AND used_at IS NULL AND revoked_at IS NULL;
 
 -- name: MarkEnrollmentTokenUsed :exec
 UPDATE enrollment_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL;

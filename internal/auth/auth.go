@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
@@ -35,21 +36,37 @@ const (
 	argonKeyLen  = 32
 )
 
+// ErrAlreadyConfigured is returned when SetPasswordIfUnconfigured loses a race.
+var ErrAlreadyConfigured = errors.New("admin password is already configured")
+
+// Authenticator defines the authentication boundary consumed by internal/api.
+type Authenticator interface {
+	IsConfigured(ctx context.Context) (bool, error)
+	SetPassword(ctx context.Context, password string) error
+	SetPasswordIfUnconfigured(ctx context.Context, password string) error
+	VerifyPassword(ctx context.Context, password string) (bool, error)
+	CreateSession(ctx context.Context, subject string) (string, error)
+	DeleteSession(ctx context.Context, raw string) error
+	CreateAPIToken(ctx context.Context, id, name string, expiresInDays int32) (sqlcgen.ApiToken, string, error)
+	Authenticate(ctx context.Context, r *http.Request) (string, bool)
+}
+
 // Options configures optional mTLS authentication.
 type Options struct {
 	MTLSHeader     string   // e.g. "X-Client-Cert-SHA256"
 	MTLSAllowedHex []string // uppercase SHA-256 fingerprints allowed as admin
 }
 
-// Manager provides authentication and token management backed by SQLite.
+// Manager provides authentication and token management backed by sqlcgen.Querier.
 type Manager struct {
-	q       *sqlcgen.Queries
+	q       sqlcgen.Querier
 	allowed map[string]bool
 	header  string
+	setupMu sync.Mutex
 }
 
 // New constructs an auth Manager.
-func New(q *sqlcgen.Queries, opts Options) *Manager {
+func New(q sqlcgen.Querier, opts Options) *Manager {
 	allowed := make(map[string]bool, len(opts.MTLSAllowedHex))
 	for _, fp := range opts.MTLSAllowedHex {
 		fp = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(fp), ":", ""))
@@ -73,24 +90,56 @@ func (m *Manager) IsConfigured(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// SetPassword hashes (Argon2id) and persists the admin password.
-func (m *Manager) SetPassword(ctx context.Context, password string) error {
+func hashPasswordArgon2id(password string) (string, error) {
 	if len(password) < 8 {
-		return errors.New("admin password must be at least 8 characters")
+		return "", errors.New("admin password must be at least 8 characters")
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	pw := []byte(password)
+	defer clear(pw)
+	dk := argon2.IDKey(pw, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version, argonMemory, argonTime, argonThreads,
+		hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
+}
+
+// SetPassword hashes (Argon2id) and persists the admin password.
+func (m *Manager) SetPassword(ctx context.Context, password string) error {
+	encoded, err := hashPasswordArgon2id(password)
+	if err != nil {
 		return err
 	}
-	dk := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	encoded := fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, argonMemory, argonTime, argonThreads,
-		hex.EncodeToString(salt), hex.EncodeToString(dk))
 	return m.q.SetSetting(ctx, sqlcgen.SetSettingParams{
 		Key:       adminHashKey,
 		Value:     encoded,
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// SetPasswordIfUnconfigured atomically sets the initial admin password only if
+// none exists yet, preventing TOCTOU setup races.
+func (m *Manager) SetPasswordIfUnconfigured(ctx context.Context, password string) error {
+	m.setupMu.Lock()
+	defer m.setupMu.Unlock()
+	encoded, err := hashPasswordArgon2id(password)
+	if err != nil {
+		return err
+	}
+	n, err := m.q.SetSettingIfAbsent(ctx, sqlcgen.SetSettingIfAbsentParams{
+		Key:       adminHashKey,
+		Value:     encoded,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrAlreadyConfigured
+	}
+	return nil
 }
 
 // VerifyPassword checks password against the stored Argon2id (or legacy scrypt) hash.

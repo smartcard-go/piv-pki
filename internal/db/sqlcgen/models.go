@@ -121,6 +121,7 @@ type EnrollmentToken struct {
 	UsedAt              sql.NullString `json:"used_at"`
 	RevokedAt           sql.NullString `json:"revoked_at"`
 	CreatedAt           string         `json:"created_at"`
+	IssuedAt            sql.NullString `json:"issued_at"`
 }
 
 type EscrowedKey struct {

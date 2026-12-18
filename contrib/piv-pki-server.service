@@ -7,10 +7,36 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/bin/piv-pki-server --db /var/lib/piv-pki/pki.db --listen 127.0.0.1:8443 --public-listen 0.0.0.0:8080
 EnvironmentFile=-/etc/piv-pki/server.env
+# Prefer systemd-creds for unattended passphrase storage instead of a plain env file:
+#   systemd-creds encrypt - /etc/credstore.encrypted/piv-pki-passphrase
+#   LoadCredentialEncrypted=piv-pki-passphrase:/etc/credstore.encrypted/piv-pki-passphrase
+#   and pass --passphrase-file %d/piv-pki-passphrase
 Restart=on-failure
 RestartSec=3
+
+# Process & filesystem hardening
 DynamicUser=yes
 StateDirectory=piv-pki
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 
 [Install]
 WantedBy=multi-user.target

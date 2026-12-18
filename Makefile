@@ -1,9 +1,11 @@
 OSES := darwin linux windows
 
-.PHONY: generate web build vet test cover vuln licenses notices lint tidy release
+.PHONY: generate codegen web build vet test cover vuln licenses notices lint tidy release
 
 generate:
 	go generate ./...
+
+codegen:
 	sqlc generate -f sqlc.yaml
 	buf generate --template buf.gen.yaml
 
@@ -29,7 +31,7 @@ cover:
 vuln:
 	govulncheck ./...
 
-LICENSES_ALLOWED := Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT
+LICENSES_ALLOWED := 0BSD,Apache-2.0,Artistic-2.0,BSD-2-Clause,BSD-2-Clause-Views,BSD-3-Clause,BSL-1.0,CC0-1.0,EPL-1.0,EPL-2.0,GPL-2.0-only,GPL-2.0-or-later,GPL-3.0-only,GPL-3.0-or-later,ISC,LGPL-2.1-only,LGPL-2.1-or-later,LGPL-3.0-only,LGPL-3.0-or-later,MIT,MIT-0,MPL-2.0,NCSA,PostgreSQL,Python-2.0,Unlicense,Zlib
 
 # The organization's own modules are not third parties: their license is
 # LICENSE.

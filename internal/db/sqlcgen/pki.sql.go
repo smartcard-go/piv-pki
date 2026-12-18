@@ -234,7 +234,7 @@ func (q *Queries) GetCertificateByFingerprint(ctx context.Context, sha256Fingerp
 }
 
 const getEnrollmentTokenByHash = `-- name: GetEnrollmentTokenByHash :one
-SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at FROM enrollment_tokens WHERE token_hash = ?
+SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at FROM enrollment_tokens WHERE token_hash = ?
 `
 
 func (q *Queries) GetEnrollmentTokenByHash(ctx context.Context, tokenHash string) (EnrollmentToken, error) {
@@ -253,6 +253,7 @@ func (q *Queries) GetEnrollmentTokenByHash(ctx context.Context, tokenHash string
 		&i.UsedAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.IssuedAt,
 	)
 	return i, err
 }
@@ -670,7 +671,7 @@ func (q *Queries) ListAPITokens(ctx context.Context) ([]ApiToken, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ApiToken{}
+	var items []ApiToken
 	for rows.Next() {
 		var i ApiToken
 		if err := rows.Scan(
@@ -711,7 +712,7 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AuditLog{}
+	var items []AuditLog
 	for rows.Next() {
 		var i AuditLog
 		if err := rows.Scan(
@@ -746,7 +747,7 @@ func (q *Queries) ListAuthorities(ctx context.Context) ([]Authority, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Authority{}
+	var items []Authority
 	for rows.Next() {
 		var i Authority
 		if err := rows.Scan(
@@ -788,7 +789,7 @@ func (q *Queries) ListCardholders(ctx context.Context) ([]Cardholder, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Cardholder{}
+	var items []Cardholder
 	for rows.Next() {
 		var i Cardholder
 		if err := rows.Scan(
@@ -831,7 +832,7 @@ func (q *Queries) ListCards(ctx context.Context) ([]Card, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Card{}
+	var items []Card
 	for rows.Next() {
 		var i Card
 		if err := rows.Scan(
@@ -872,7 +873,7 @@ func (q *Queries) ListCardsByCardholder(ctx context.Context, cardholderID string
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Card{}
+	var items []Card
 	for rows.Next() {
 		var i Card
 		if err := rows.Scan(
@@ -913,7 +914,7 @@ func (q *Queries) ListCertificates(ctx context.Context) ([]Certificate, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Certificate{}
+	var items []Certificate
 	for rows.Next() {
 		var i Certificate
 		if err := rows.Scan(
@@ -954,7 +955,7 @@ func (q *Queries) ListCertificatesByCard(ctx context.Context, cardUuid string) (
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Certificate{}
+	var items []Certificate
 	for rows.Next() {
 		var i Certificate
 		if err := rows.Scan(
@@ -986,7 +987,7 @@ func (q *Queries) ListCertificatesByCard(ctx context.Context, cardUuid string) (
 }
 
 const listEnrollmentTokens = `-- name: ListEnrollmentTokens :many
-SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at FROM enrollment_tokens ORDER BY created_at DESC
+SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at FROM enrollment_tokens ORDER BY created_at DESC
 `
 
 func (q *Queries) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
@@ -995,7 +996,7 @@ func (q *Queries) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EnrollmentToken{}
+	var items []EnrollmentToken
 	for rows.Next() {
 		var i EnrollmentToken
 		if err := rows.Scan(
@@ -1011,6 +1012,7 @@ func (q *Queries) ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, 
 			&i.UsedAt,
 			&i.RevokedAt,
 			&i.CreatedAt,
+			&i.IssuedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1035,7 +1037,7 @@ func (q *Queries) ListEscrowedKeys(ctx context.Context) ([]EscrowedKey, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EscrowedKey{}
+	var items []EscrowedKey
 	for rows.Next() {
 		var i EscrowedKey
 		if err := rows.Scan(
@@ -1072,7 +1074,7 @@ func (q *Queries) ListEscrowedKeysByCardholder(ctx context.Context, cardholderID
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EscrowedKey{}
+	var items []EscrowedKey
 	for rows.Next() {
 		var i EscrowedKey
 		if err := rows.Scan(
@@ -1114,7 +1116,7 @@ func (q *Queries) ListLatestCRLs(ctx context.Context) ([]Crl, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Crl{}
+	var items []Crl
 	for rows.Next() {
 		var i Crl
 		if err := rows.Scan(
@@ -1151,7 +1153,7 @@ func (q *Queries) ListRevokedByIssuer(ctx context.Context, issuer string) ([]Cer
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Certificate{}
+	var items []Certificate
 	for rows.Next() {
 		var i Certificate
 		if err := rows.Scan(
@@ -1180,6 +1182,23 @@ func (q *Queries) ListRevokedByIssuer(ctx context.Context, issuer string) ([]Cer
 		return nil, err
 	}
 	return items, nil
+}
+
+const markEnrollmentTokenIssued = `-- name: MarkEnrollmentTokenIssued :execrows
+UPDATE enrollment_tokens SET issued_at = ? WHERE id = ? AND issued_at IS NULL AND used_at IS NULL AND revoked_at IS NULL
+`
+
+type MarkEnrollmentTokenIssuedParams struct {
+	IssuedAt sql.NullString `json:"issued_at"`
+	ID       string         `json:"id"`
+}
+
+func (q *Queries) MarkEnrollmentTokenIssued(ctx context.Context, arg MarkEnrollmentTokenIssuedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markEnrollmentTokenIssued, arg.IssuedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const markEnrollmentTokenUsed = `-- name: MarkEnrollmentTokenUsed :exec
@@ -1298,6 +1317,25 @@ type SetSettingParams struct {
 func (q *Queries) SetSetting(ctx context.Context, arg SetSettingParams) error {
 	_, err := q.db.ExecContext(ctx, setSetting, arg.Key, arg.Value, arg.UpdatedAt)
 	return err
+}
+
+const setSettingIfAbsent = `-- name: SetSettingIfAbsent :execrows
+INSERT OR IGNORE INTO settings (key, value, updated_at)
+VALUES (?, ?, ?)
+`
+
+type SetSettingIfAbsentParams struct {
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func (q *Queries) SetSettingIfAbsent(ctx context.Context, arg SetSettingIfAbsentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSettingIfAbsent, arg.Key, arg.Value, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const touchAPIToken = `-- name: TouchAPIToken :exec

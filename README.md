@@ -22,6 +22,7 @@ Two binaries keep smart-card hardware access on your workstation while the CA ru
 - **Revocation:** Full and delta CRLs (`/<ca>.crl`, `/<ca>-delta.crl`), auto-rotating delegated OCSP responder (`/ocsp`, GET & POST), AIA/SIA `.p7c` bundles.
 - **General-purpose CSR signing:** Issue `tls-server`, `tls-client`, and `smime` certificates from the Issuing CA.
 - **ConnectRPC v2 & security:** `protovalidate` request validation, `grpchealth/v2`, opt-in `grpcreflect/v2` (`--reflect`), `otelconnect` telemetry, per-IP rate limiting on auth/enrollment (`golang.org/x/time/rate`), Argon2id admin passwords (with legacy scrypt verification), `HttpOnly` session cookies, Bearer API tokens (`pivpki_...`), optional PIV `9A` mTLS, Go stdlib `http.CrossOriginProtection` CSRF guard, opt-in CORS (`--cors-origins` via `connectrpc.com/cors`), cleartext HTTP/2 (`h2c`), and YAML/TOML/JSON config file support via `clikit/config`.
+- **Durable workflows (Temporal):** Supports both an **embedded** in-process SQLite Temporal server (`--temporal-mode=embedded`, default, `CGO_ENABLED=0`) and an **external** Temporal cluster (`--temporal-mode=external --temporal-address=...` with optional mTLS), plus `--temporal-mode=off` to fall back to the lightweight in-process ticker. Runs periodic maintenance (`piv-pki-maintain`), CRL regeneration, and OCSP rotation with exponential-backoff retries.
 - **Audit log:** Append-only SQLite log of CA initialization, issuance, enrollment, recovery, and revocation.
 
 ## Quick start

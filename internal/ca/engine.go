@@ -2,7 +2,6 @@
 package ca
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -20,12 +19,11 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/awnumar/memguard"
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/piv"
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
-	"github.com/smartcard-go/piv-pki/internal/pkcs8"
+	"github.com/smartcard-go/piv-pki/internal/keystore"
 )
 
 const (
@@ -75,22 +73,28 @@ type pendingEnrollment struct {
 // Engine is the thread-safe SQLite-backed PIV CA engine.
 type Engine struct {
 	db  *sql.DB
-	q   *sqlcgen.Queries
+	q   sqlcgen.Querier
+	ks  keystore.Provider
 	now func() time.Time
 
 	mu          sync.RWMutex
 	cfg         *Config
-	passphrase  *memguard.Enclave
 	unlocked    bool
 	authorities map[string]*loadedAuthority
 	pending     map[string]*pendingEnrollment // keyed by card_uuid
 }
 
-// New creates a new Engine backed by sqldb (already migrated).
+// New creates a new Engine backed by sqldb using the default software keystore.
 func New(ctx context.Context, sqldb *sql.DB) (*Engine, error) {
+	return NewWithKeyStore(ctx, sqldb, sqlcgen.New(sqldb), keystore.NewSoftware())
+}
+
+// NewWithKeyStore creates an Engine with explicit storage and keystore layers.
+func NewWithKeyStore(ctx context.Context, sqldb *sql.DB, q sqlcgen.Querier, ks keystore.Provider) (*Engine, error) {
 	e := &Engine{
 		db:          sqldb,
-		q:           sqlcgen.New(sqldb),
+		q:           q,
+		ks:          ks,
 		now:         func() time.Time { return time.Now().UTC() },
 		authorities: make(map[string]*loadedAuthority),
 		pending:     make(map[string]*pendingEnrollment),
@@ -101,29 +105,20 @@ func New(ctx context.Context, sqldb *sql.DB) (*Engine, error) {
 	return e, nil
 }
 
-// Queries returns the underlying sqlc Queries handle.
-func (e *Engine) Queries() *sqlcgen.Queries { return e.q }
+// Queries returns the underlying sqlc Querier handle.
+func (e *Engine) Queries() sqlcgen.Querier { return e.q }
 
-// Close clears the encrypted passphrase enclave reference and unloaded keys.
-func (e *Engine) Close() {
+// Lock clears all unlocked signing keys and passphrase material from memory.
+func (e *Engine) Lock() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.passphrase = nil
+	e.ks.Lock()
 	e.unlocked = false
 	clear(e.authorities)
 }
 
-func (e *Engine) setPassphraseLocked(pw []byte) {
-	// memguard.NewEnclave seals and wipes the input slice.
-	e.passphrase = memguard.NewEnclave(bytes.Clone(pw))
-}
-
-func (e *Engine) openPassphraseLocked() (*memguard.LockedBuffer, error) {
-	if e.passphrase == nil {
-		return nil, ErrLocked
-	}
-	return e.passphrase.Open()
-}
+// Close releases all key material held by the keystore.
+func (e *Engine) Close() { e.Lock() }
 
 // IsInitialized reports whether the PKI has been initialized.
 func (e *Engine) IsInitialized() bool {
@@ -132,11 +127,11 @@ func (e *Engine) IsInitialized() bool {
 	return e.cfg != nil
 }
 
-// IsUnlocked reports whether online CA keys are currently decrypted in memory.
+// IsUnlocked reports whether online CA keys are currently unlocked.
 func (e *Engine) IsUnlocked() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.unlocked
+	return e.unlocked && e.ks.IsUnlocked()
 }
 
 // Config returns a copy of the current PKI configuration.
@@ -181,11 +176,14 @@ func (e *Engine) saveConfigLocked(ctx context.Context) error {
 	})
 }
 
-// Unlock decrypts all online authority private keys into memory.
+// Unlock loads all online authority private keys via the configured keystore.
 func (e *Engine) Unlock(ctx context.Context, passphrase string) error {
 	if passphrase == "" {
 		return errors.New("ca: passphrase is required")
 	}
+	pw := []byte(passphrase)
+	defer clear(pw)
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cfg == nil {
@@ -195,38 +193,35 @@ func (e *Engine) Unlock(ctx context.Context, passphrase string) error {
 	if err != nil {
 		return err
 	}
-	pw := []byte(passphrase)
+	records := make([]keystore.Record, 0, len(rows))
+	for _, r := range rows {
+		records = append(records, keystore.Record{
+			Name:      r.Name,
+			IsOffline: r.IsOffline != 0,
+			Wrapped:   []byte(r.KeyPem),
+		})
+	}
+	if err := e.ks.Unlock(pw, records); err != nil {
+		return fmt.Errorf("ca: %w", err)
+	}
 	loaded := make(map[string]*loadedAuthority, len(rows))
 	for _, r := range rows {
-		la, err := parseAuthority(r, pw)
-		if err != nil {
-			return fmt.Errorf("ca: unlock %s: %w", r.Name, err)
+		la := &loadedAuthority{row: r}
+		if strings.TrimSpace(r.CertPem) != "" {
+			cert, err := parseCertPEM(r.CertPem)
+			if err != nil {
+				return fmt.Errorf("ca: parse cert %s: %w", r.Name, err)
+			}
+			la.cert = cert
+		}
+		if s, ok := e.ks.Signer(r.Name); ok {
+			la.signer = s
 		}
 		loaded[r.Name] = la
 	}
-	e.setPassphraseLocked(pw)
 	e.authorities = loaded
 	e.unlocked = true
 	return nil
-}
-
-func parseAuthority(r sqlcgen.Authority, pw []byte) (*loadedAuthority, error) {
-	la := &loadedAuthority{row: r}
-	if strings.TrimSpace(r.CertPem) != "" {
-		cert, err := parseCertPEM(r.CertPem)
-		if err != nil {
-			return nil, err
-		}
-		la.cert = cert
-	}
-	if r.IsOffline == 0 && strings.TrimSpace(r.KeyPem) != "" && len(pw) > 0 {
-		s, err := pkcs8.Decrypt([]byte(r.KeyPem), pw)
-		if err != nil {
-			return nil, err
-		}
-		la.signer = s
-	}
-	return la, nil
 }
 
 // InitParams configures InitPKI.
@@ -330,7 +325,7 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 		if err != nil {
 			return nil, nil, "", err
 		}
-		issKeyPEM, err := pkcs8.Encrypt(issKey, pw)
+		issKeyPEM, err := e.ks.WrapWith(issKey, pw)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -361,7 +356,9 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 			e.cfg = nil
 			return nil, nil, "", err
 		}
-		e.setPassphraseLocked(pw)
+		if err := e.ks.Init(pw); err != nil {
+			return nil, nil, "", err
+		}
 		e.authorities = map[string]*loadedAuthority{
 			"root":    {row: rootRow, cert: rootCert},
 			"issuing": {row: issRow, signer: issKey},
@@ -440,7 +437,9 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 	cfg.OCSPResponders["issuing"] = ocspName
 
 	e.cfg = cfg
-	e.setPassphraseLocked(pw)
+	if err := e.ks.Init(pw); err != nil {
+		return nil, nil, "", err
+	}
 	e.authorities = map[string]*loadedAuthority{
 		"root":            rootLA,
 		"issuing":         issLA,
@@ -495,12 +494,7 @@ func (e *Engine) CreateIssuingCA(ctx context.Context, name, rootName, algStr str
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}
-	pwBuf, err := e.openPassphraseLocked()
-	if err != nil {
-		return sqlcgen.Authority{}, err
-	}
-	defer pwBuf.Destroy()
-	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleIssuing, rootName, alg, cert, key, pwBuf.Bytes(), now)
+	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleIssuing, rootName, alg, cert, key, nil, now)
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}
@@ -912,10 +906,17 @@ func (e *Engine) requireUnlockedLocked() error {
 }
 
 func (e *Engine) storeAuthorityLocked(ctx context.Context, name string, role pki.Role, issuer string, alg pki.Algorithm, cert *x509.Certificate, key crypto.Signer, pw []byte, now time.Time) (*loadedAuthority, error) {
-	keyPEM, err := pkcs8.Encrypt(key, pw)
+	var keyPEM []byte
+	var err error
+	if len(pw) > 0 {
+		keyPEM, err = e.ks.WrapWith(key, pw)
+	} else {
+		keyPEM, err = e.ks.Wrap(key)
+	}
 	if err != nil {
 		return nil, err
 	}
+	e.ks.PutSigner(name, key)
 	row := sqlcgen.Authority{
 		Name:      name,
 		Role:      role.String(),

@@ -60,15 +60,22 @@ func TestAPIInProcess(t *testing.T) {
 		t.Fatalf("expected InvalidArgument from protovalidate, got %v", err)
 	}
 
-	// 4. Setup + Login with Argon2id.
+	// 4. Setup + Login with Argon2id (atomic setup, no raw token in body).
 	if _, err := ac.Setup(ctx, &v1.SetupRequest{Password: "very-strong-password"}); err != nil {
 		t.Fatalf("Setup: %v", err)
+	}
+	if _, err := ac.Setup(ctx, &v1.SetupRequest{Password: "another-strong-password"}); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Fatalf("expected AlreadyExists on second Setup, got %v", err)
 	}
 	if _, err := ac.Login(ctx, &v1.LoginRequest{Password: "wrong"}); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("expected Unauthenticated on bad password, got %v", err)
 	}
-	if _, err := ac.Login(ctx, &v1.LoginRequest{Password: "very-strong-password"}); err != nil {
+	loginResp, err := ac.Login(ctx, &v1.LoginRequest{Password: "very-strong-password"})
+	if err != nil {
 		t.Fatalf("Login: %v", err)
+	}
+	if loginResp.GetToken() != "" {
+		t.Fatal("expected empty token in LoginResponse body (HttpOnly cookie only)")
 	}
 
 	// 5. Authenticated context passes and protovalidate rejects invalid CSR kind.

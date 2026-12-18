@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -31,28 +32,36 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
 	"github.com/smartcard-go/piv-pki/internal/public"
-	"github.com/smartcard-go/piv-pki/internal/scheduler"
+	"github.com/smartcard-go/piv-pki/internal/workflow"
 	"github.com/smartcard-go/piv-pki/web"
 )
 
 var version = "dev"
 
 type serverConfig struct {
-	configFile       string
-	configUsed       string
-	dbPath           string
-	listenAddr       string
-	publicAddr       string
-	tlsCert          string
-	tlsKey           string
-	passphraseFile   string
-	adminPassword    string
-	mtlsHeader       string
-	mtlsAllow        string
-	corsOrigins      string
-	reflect          bool
-	maintainInterval time.Duration
-	logFormat        string
+	configFile        string
+	configUsed        string
+	dbPath            string
+	listenAddr        string
+	publicAddr        string
+	tlsCert           string
+	tlsKey            string
+	passphraseFile    string
+	adminPassword     string
+	mtlsHeader        string
+	mtlsAllow         string
+	corsOrigins       string
+	reflect           bool
+	maintainInterval  time.Duration
+	logFormat         string
+	temporalMode      string
+	temporalAddress   string
+	temporalNamespace string
+	temporalDB        string
+	temporalPort      int
+	temporalTLSCert   string
+	temporalTLSKey    string
+	temporalTLSCA     string
 }
 
 var forbiddenSecretKeys = slices.Concat(
@@ -93,7 +102,7 @@ func newRootCmd() *cobra.Command {
 	pf := root.PersistentFlags()
 	pf.StringVar(&cfg.configFile, "config", "", "YAML, TOML, or JSON config file (env PIV_PKI_SERVER_CONFIG)")
 	pf.StringVar(&cfg.dbPath, "db", "./piv-pki.db", "SQLite database path")
-	pf.StringVar(&cfg.listenAddr, "listen", ":8443", "Admin API and web UI listen address")
+	pf.StringVar(&cfg.listenAddr, "listen", "127.0.0.1:8443", "Admin API and web UI listen address")
 	pf.StringVar(&cfg.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
 	pf.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
 	pf.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
@@ -105,6 +114,14 @@ func newRootCmd() *cobra.Command {
 	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
+	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
+	pf.StringVar(&cfg.temporalAddress, "temporal-address", "", "External Temporal frontend address (e.g. 127.0.0.1:7233)")
+	pf.StringVar(&cfg.temporalNamespace, "temporal-namespace", "default", "Temporal namespace")
+	pf.StringVar(&cfg.temporalDB, "temporal-db", "", "SQLite DB path for embedded Temporal (default: <db>-temporal.db)")
+	pf.IntVar(&cfg.temporalPort, "temporal-port", 0, "Frontend gRPC port for embedded Temporal (0 = random loopback port)")
+	pf.StringVar(&cfg.temporalTLSCert, "temporal-tls-cert", "", "Client TLS cert PEM for external Temporal")
+	pf.StringVar(&cfg.temporalTLSKey, "temporal-tls-key", "", "Client TLS key PEM for external Temporal")
+	pf.StringVar(&cfg.temporalTLSCA, "temporal-tls-ca", "", "Root CA PEM for external Temporal")
 
 	cfgCmd := &cobra.Command{Use: "config", Short: "inspect resolved server configuration"}
 	cfgCmd.AddCommand(&cobra.Command{
@@ -120,6 +137,14 @@ func newRootCmd() *cobra.Command {
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
+			s.Row("Temporal mode", cfg.temporalMode)
+			if cfg.temporalMode == "external" {
+				s.Row("Temporal address", cfg.temporalAddress)
+			} else if cfg.temporalMode == "embedded" {
+				s.Row("Temporal DB", cfg.resolvedTemporalDB())
+				s.Row("Temporal port", strconv.Itoa(cfg.temporalPort))
+			}
+			s.Row("Temporal namespace", cfg.temporalNamespace)
 			s.Row("Maintain interval", cfg.maintainInterval.String())
 			s.Row("Log format", cfg.logFormat)
 			return s.Flush()
@@ -139,11 +164,13 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 		EnvPrefix:  "PIV_PKI",
 		ConfigFile: file,
 		Defaults: map[string]any{
-			"db":                "./piv-pki.db",
-			"listen":            ":8443",
-			"public-listen":     ":8080",
-			"maintain-interval": time.Hour,
-			"log-format":        "text",
+			"db":                 "./piv-pki.db",
+			"listen":             "127.0.0.1:8443",
+			"public-listen":      ":8080",
+			"maintain-interval":  time.Hour,
+			"log-format":         "text",
+			"temporal-mode":      "embedded",
+			"temporal-namespace": "default",
 		},
 		ForbiddenKeys: forbiddenSecretKeys,
 	})
@@ -166,7 +193,25 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.reflect = v.GetBool("reflect")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
+	c.temporalMode = v.GetString("temporal-mode")
+	c.temporalAddress = v.GetString("temporal-address")
+	c.temporalNamespace = v.GetString("temporal-namespace")
+	c.temporalDB = v.GetString("temporal-db")
+	c.temporalPort = v.GetInt("temporal-port")
+	c.temporalTLSCert = v.GetString("temporal-tls-cert")
+	c.temporalTLSKey = v.GetString("temporal-tls-key")
+	c.temporalTLSCA = v.GetString("temporal-tls-ca")
 	return nil
+}
+
+func (c *serverConfig) resolvedTemporalDB() string {
+	if c.temporalDB != "" {
+		return c.temporalDB
+	}
+	if c.dbPath == ":memory:" {
+		return ":memory:"
+	}
+	return strings.TrimSuffix(c.dbPath, ".db") + "-temporal.db"
 }
 
 func runServer(parent context.Context, cfg *serverConfig) error {
@@ -207,11 +252,15 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	passphrase := os.Getenv("PIV_PKI_PASSPHRASE")
 	if passphrase == "" && cfg.passphraseFile != "" {
+		if info, statErr := os.Stat(cfg.passphraseFile); statErr == nil && info.Mode().Perm()&0o077 != 0 {
+			log.Warn("passphrase file is accessible by group or others; restrict with chmod 600", "path", cfg.passphraseFile, "mode", fmt.Sprintf("%04o", info.Mode().Perm()))
+		}
 		b, err := os.ReadFile(cfg.passphraseFile)
 		if err != nil {
 			return fmt.Errorf("read passphrase file: %w", err)
 		}
 		passphrase = strings.TrimRight(string(b), "\r\n")
+		clear(b)
 	}
 	if passphrase != "" && engine.IsInitialized() {
 		if err := engine.Unlock(ctx, passphrase); err != nil {
@@ -220,7 +269,35 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		log.Info("unlocked PKI keys into memguard enclave")
 	}
 
-	go scheduler.Run(ctx, engine, cfg.maintainInterval, log)
+	if !isLoopbackAddr(cfg.listenAddr) {
+		if cfg.tlsCert == "" || cfg.tlsKey == "" {
+			log.Warn("admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.listenAddr)
+		}
+		if cfg.mtlsHeader != "" {
+			log.Warn("--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.listenAddr)
+		}
+	}
+
+	var runner workflow.Runner
+	if strings.EqualFold(cfg.temporalMode, "off") {
+		runner = workflow.StartLocal(ctx, engine, cfg.maintainInterval, log)
+	} else {
+		runner, err = workflow.Start(ctx, workflow.Config{
+			Mode:             cfg.temporalMode,
+			Address:          cfg.temporalAddress,
+			Namespace:        cfg.temporalNamespace,
+			DBPath:           cfg.resolvedTemporalDB(),
+			FrontendPort:     cfg.temporalPort,
+			TLSCert:          cfg.temporalTLSCert,
+			TLSKey:           cfg.temporalTLSKey,
+			TLSCA:            cfg.temporalTLSCA,
+			MaintainInterval: cfg.maintainInterval,
+		}, engine, log)
+		if err != nil {
+			return err
+		}
+	}
+	defer runner.Stop()
 
 	// Main admin mux: ConnectRPC v2 + embedded SvelteKit SPA.
 	mux := http.NewServeMux()
@@ -314,4 +391,16 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

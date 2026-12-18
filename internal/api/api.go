@@ -131,16 +131,16 @@ func (l *ipLimiter) allow(ip string) bool {
 	return e.lim.Allow()
 }
 
-// Server wraps the CA engine and auth manager and implements all ConnectRPC v2 services.
+// Server wraps the CA engine and authenticator and implements all ConnectRPC v2 services.
 type Server struct {
 	ca      *ca.Engine
-	auth    *auth.Manager
+	auth    auth.Authenticator
 	opts    Options
 	limiter ipLimiter
 }
 
 // New constructs a Server with optional ConnectRPC server configuration.
-func New(engine *ca.Engine, authMgr *auth.Manager, opts ...Options) *Server {
+func New(engine *ca.Engine, authMgr auth.Authenticator, opts ...Options) *Server {
 	var o Options
 	if len(opts) > 0 {
 		o = opts[0]
@@ -179,13 +179,19 @@ func (s *Server) ConnectServer() *connect.Server {
 	return cs
 }
 
-// Mount registers all ConnectRPC v2 services on mux and wraps it with auth
-// context extraction, Go stdlib CSRF protection (http.CrossOriginProtection),
-// and optional CORS (connectrpc.com/cors + github.com/rs/cors).
+// Mount registers all ConnectRPC v2 services on mux and wraps it with security
+// headers, auth context extraction, Go stdlib CSRF protection
+// (http.CrossOriginProtection), and optional CORS (connectrpc.com/cors + rs/cors).
 func (s *Server) Mount(mux *http.ServeMux) http.Handler {
-	connecthttp.Mount(mux, s.ConnectServer())
+	connecthttp.Mount(mux, s.ConnectServer(), connecthttp.WithReadMaxBytes(12<<20))
 
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdr := w.Header()
+		hdr.Set("X-Content-Type-Options", "nosniff")
+		hdr.Set("X-Frame-Options", "DENY")
+		hdr.Set("Referrer-Policy", "no-referrer")
+		hdr.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
 			host = r.RemoteAddr
@@ -209,7 +215,7 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 	var origins []string
 	for _, o := range s.opts.CORSOrigins {
 		o = strings.TrimSpace(o)
-		if o != "" {
+		if o != "" && o != "*" {
 			origins = append(origins, o)
 			_ = csrf.AddTrustedOrigin(o)
 		}
@@ -283,14 +289,10 @@ func (s *Server) Status(ctx context.Context, _ *v1.Empty) (*v1.AuthStatusRespons
 }
 
 func (s *Server) Setup(ctx context.Context, req *v1.SetupRequest) (*v1.Empty, error) {
-	configured, err := s.auth.IsConfigured(ctx)
-	if err != nil {
-		return nil, toConnectErr(err)
-	}
-	if configured {
-		return nil, connect.NewError(connect.CodeAlreadyExists, "admin password is already configured")
-	}
-	if err := s.auth.SetPassword(ctx, req.GetPassword()); err != nil {
+	if err := s.auth.SetPasswordIfUnconfigured(ctx, req.GetPassword()); err != nil {
+		if errors.Is(err, auth.ErrAlreadyConfigured) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err.Error())
+		}
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	return &v1.Empty{}, nil
@@ -312,7 +314,8 @@ func (s *Server) Login(ctx context.Context, req *v1.LoginRequest) (*v1.LoginResp
 		ra := authFromCtx(ctx)
 		ci.ResponseHeader().Add("Set-Cookie", auth.SessionCookieHeader(tok, ra.secure, 86400))
 	}
-	return &v1.LoginResponse{Token: tok, Subject: "admin"}, nil
+	// Session token is delivered strictly via the HttpOnly cookie (never in the body).
+	return &v1.LoginResponse{Subject: "admin"}, nil
 }
 
 func (s *Server) Logout(ctx context.Context, _ *v1.Empty) (*v1.Empty, error) {

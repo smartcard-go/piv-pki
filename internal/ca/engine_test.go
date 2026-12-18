@@ -156,6 +156,9 @@ func TestEngineFullLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SubmitPublicKeys: %v", err)
 	}
+	if _, err := eng2.SubmitPublicKeys(ctx, secret, inputs, smSPKI, 3052); err == nil {
+		t.Fatal("expected replayed SubmitPublicKeys to be rejected")
+	}
 	if len(art.Slots) != 4 || len(art.CHUIDDER) == 0 || len(art.CCCDER) == 0 || len(art.FacialImageDER) == 0 || len(art.CVCDER) == 0 {
 		t.Fatalf("missing expected artifacts: slots=%d chuid=%d ccc=%d face=%d cvc=%d",
 			len(art.Slots), len(art.CHUIDDER), len(art.CCCDER), len(art.FacialImageDER), len(art.CVCDER))

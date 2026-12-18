@@ -9,24 +9,37 @@
 package public
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"golang.org/x/crypto/ocsp"
 )
+
+// Source is the read-only CA boundary needed by the public HTTP endpoint.
+type Source interface {
+	Config() (*ca.Config, error)
+	LatestCRL(ctx context.Context, issuerName string, delta bool) (sqlcgen.Crl, error)
+	ExportBundle(ctx context.Context, caName, format string) ([]byte, string, string, error)
+	AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error)
+}
 
 // NewHandler returns an http.Handler serving CRLs, AIA/SIA bundles, CA certs,
 // and OCSP requests. It strips any path prefix from the configured BaseURL so
 // URLs like http://pki.example.com/pki/issuing.crl work out of the box.
-func NewHandler(engine *ca.Engine) http.Handler {
+func NewHandler(src Source) http.Handler {
+	ocspSem := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		p := r.URL.Path
-		if cfg, err := engine.Config(); err == nil && cfg.BaseURL != "" {
+		if cfg, err := src.Config(); err == nil && cfg.BaseURL != "" {
 			if u, err := url.Parse(cfg.BaseURL); err == nil && u.Path != "" && u.Path != "/" {
 				prefix := strings.TrimRight(u.Path, "/")
 				if strings.HasPrefix(p, prefix+"/") {
@@ -38,7 +51,17 @@ func NewHandler(engine *ca.Engine) http.Handler {
 
 		// OCSP
 		if p == "ocsp" || strings.HasPrefix(p, "ocsp/") {
-			handleOCSP(w, r, engine, strings.TrimPrefix(p, "ocsp/"))
+			select {
+			case ocspSem <- struct{}{}:
+				defer func() { <-ocspSem }()
+			case <-r.Context().Done():
+				writeOCSP(w, ocsp.TryLaterErrorResponse)
+				return
+			case <-time.After(2 * time.Second):
+				writeOCSP(w, ocsp.TryLaterErrorResponse)
+				return
+			}
+			handleOCSP(w, r, src, strings.TrimPrefix(p, "ocsp/"))
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -54,12 +77,12 @@ func NewHandler(engine *ca.Engine) http.Handler {
 		// CRLs
 		if strings.HasSuffix(p, "-delta.crl") {
 			name := strings.TrimSuffix(p, "-delta.crl")
-			serveCRL(w, r, engine, name, true)
+			serveCRL(w, r, src, name, true)
 			return
 		}
 		if strings.HasSuffix(p, ".crl") {
 			name := strings.TrimSuffix(p, ".crl")
-			serveCRL(w, r, engine, name, false)
+			serveCRL(w, r, src, name, false)
 			return
 		}
 
@@ -82,7 +105,7 @@ func NewHandler(engine *ca.Engine) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		data, filename, ct, err := engine.ExportBundle(r.Context(), name, format)
+		data, filename, ct, err := src.ExportBundle(r.Context(), name, format)
 		if err != nil {
 			if errors.Is(err, ca.ErrNotFound) {
 				http.NotFound(w, r)
@@ -98,8 +121,8 @@ func NewHandler(engine *ca.Engine) http.Handler {
 	})
 }
 
-func serveCRL(w http.ResponseWriter, r *http.Request, engine *ca.Engine, name string, delta bool) {
-	crl, err := engine.LatestCRL(r.Context(), name, delta)
+func serveCRL(w http.ResponseWriter, r *http.Request, src Source, name string, delta bool) {
+	crl, err := src.LatestCRL(r.Context(), name, delta)
 	if err != nil {
 		if errors.Is(err, ca.ErrNotFound) {
 			http.NotFound(w, r)
@@ -113,7 +136,7 @@ func serveCRL(w http.ResponseWriter, r *http.Request, engine *ca.Engine, name st
 	_, _ = w.Write(crl.Der)
 }
 
-func handleOCSP(w http.ResponseWriter, r *http.Request, engine *ca.Engine, encoded string) {
+func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, encoded string) {
 	var reqDER []byte
 	var err error
 	switch r.Method {
@@ -138,7 +161,7 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, engine *ca.Engine, encod
 		writeOCSP(w, ocsp.MalformedRequestErrorResponse)
 		return
 	}
-	resp, err := engine.AnswerOCSP(r.Context(), reqDER)
+	resp, err := src.AnswerOCSP(r.Context(), reqDER)
 	if err != nil {
 		writeOCSP(w, ocsp.InternalErrorErrorResponse)
 		return

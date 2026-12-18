@@ -38,6 +38,7 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA busy_timeout = 5000;",
 		"PRAGMA synchronous = NORMAL;",
+		"PRAGMA secure_delete = ON;",
 	} {
 		if _, err := sqldb.ExecContext(ctx, pragma); err != nil {
 			_ = sqldb.Close()
@@ -48,6 +49,13 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if err := Migrate(ctx, sqldb); err != nil {
 		_ = sqldb.Close()
 		return nil, err
+	}
+	if path != ":memory:" {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if _, err := os.Stat(path + suffix); err == nil {
+				_ = os.Chmod(path+suffix, 0o600)
+			}
+		}
 	}
 	return sqldb, nil
 }

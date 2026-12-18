@@ -25,7 +25,6 @@ import (
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
-	"github.com/smartcard-go/piv-pki/internal/pkcs8"
 )
 
 // CreateEnrollmentTokenParams configures a one-time enrollment token.
@@ -223,6 +222,16 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 	}
 
 	now := e.now()
+	n, err := e.q.MarkEnrollmentTokenIssued(ctx, sqlcgen.MarkEnrollmentTokenIssuedParams{
+		IssuedAt: sql.NullString{String: now.Format(time.RFC3339), Valid: true},
+		ID:       tok.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrInvalidToken
+	}
 	ch, err := buildPKICardholder(&e.cfg.Config, card, holder)
 	if err != nil {
 		return nil, err
@@ -292,12 +301,7 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 		}
 
 		if escrowedSigner != nil {
-			pwBuf, err := e.openPassphraseLocked()
-			if err != nil {
-				return nil, err
-			}
-			wrapped, err := pkcs8.Encrypt(escrowedSigner, pwBuf.Bytes())
-			pwBuf.Destroy()
+			wrapped, err := e.ks.Wrap(escrowedSigner)
 			if err != nil {
 				return nil, fmt.Errorf("ca: wrap escrowed 9d: %w", err)
 			}
@@ -520,20 +524,14 @@ func (e *Engine) RecoverKey(ctx context.Context, keyID, passphrase, actor string
 	if err != nil {
 		return sqlcgen.EscrowedKey{}, nil, nil, err
 	}
-	var pw []byte
+	var key crypto.Signer
 	if passphrase != "" {
-		pw = []byte(passphrase)
+		pw := []byte(passphrase)
+		defer clear(pw)
+		key, err = e.ks.UnwrapWith([]byte(rec.WrappedKeyPem), pw)
 	} else {
-		e.mu.RLock()
-		pwBuf, err := e.openPassphraseLocked()
-		e.mu.RUnlock()
-		if err != nil {
-			return sqlcgen.EscrowedKey{}, nil, nil, ErrLocked
-		}
-		defer pwBuf.Destroy()
-		pw = pwBuf.Bytes()
+		key, err = e.ks.Unwrap([]byte(rec.WrappedKeyPem))
 	}
-	key, err := pkcs8.Decrypt([]byte(rec.WrappedKeyPem), pw)
 	if err != nil {
 		return sqlcgen.EscrowedKey{}, nil, nil, err
 	}
