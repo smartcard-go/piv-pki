@@ -16,12 +16,12 @@ Two binaries keep smart-card hardware access on your workstation while the CA ru
 ## Features
 
 - **Hierarchy:** Online Root + Issuing + Content Signing + delegated OCSP responder, or offline air-gapped Root CA (`piv-pki root init` / `piv-pki root sign-csr`).
-- **Encryption at rest:** CA and escrowed private keys encrypted with PBES2 PKCS#8 (PBKDF2-HMAC-SHA-256 + AES-256-CBC).
+- **Encryption at rest & memory hardening:** CA and escrowed private keys encrypted with PBES2 PKCS#8 (PBKDF2-HMAC-SHA-256 + AES-256-CBC); unlocked CA passphrase sealed in a `memguard` encrypted memory enclave.
 - **Full PIV enrollment:** `9A`, `9C`, `9D`, `9E` slots, signed `CHUID`, `CCC`, `Discovery`, `PrintedInformation`, `FacialImage` (JPEG 2000 CBEFF-signed), optional `Fingerprints` (INCITS 378 CBEFF-signed), optional Secure Messaging CVC (SP 800-73-5), and signed `SecurityObject` (`EF.SO`).
 - **9D key escrow & recovery:** Optional server-side generation and PBES2-wrapped escrow of `9D` key-management keys with audited `piv-pki recover`.
 - **Revocation:** Full and delta CRLs (`/<ca>.crl`, `/<ca>-delta.crl`), auto-rotating delegated OCSP responder (`/ocsp`, GET & POST), AIA/SIA `.p7c` bundles.
 - **General-purpose CSR signing:** Issue `tls-server`, `tls-client`, and `smime` certificates from the Issuing CA.
-- **Authentication:** scrypt-hashed admin password, `HttpOnly` session cookies for the web UI, scoped Bearer API tokens (`pivpki_...`) for the CLI, and optional PIV `9A` mTLS (`--mtls-header` / `--mtls-allow` or direct TLS peer cert).
+- **ConnectRPC v2 & security:** `protovalidate` request validation, `grpchealth/v2`, opt-in `grpcreflect/v2` (`--reflect`), `otelconnect` telemetry, per-IP rate limiting on auth/enrollment (`golang.org/x/time/rate`), Argon2id admin passwords (with legacy scrypt verification), `HttpOnly` session cookies, Bearer API tokens (`pivpki_...`), optional PIV `9A` mTLS, Go stdlib `http.CrossOriginProtection` CSRF guard, opt-in CORS (`--cors-origins` via `connectrpc.com/cors`), cleartext HTTP/2 (`h2c`), and YAML/TOML/JSON config file support via `clikit/config`.
 - **Audit log:** Append-only SQLite log of CA initialization, issuance, enrollment, recovery, and revocation.
 
 ## Quick start

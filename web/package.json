@@ -12,7 +12,9 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.5",
     "@connectrpc/connect": "^2.0.2",
-    "@connectrpc/connect-web": "^2.0.2"
+    "@connectrpc/connect-web": "^2.0.2",
+    "@lucide/svelte": "^1.94.0",
+    "svelte-sonner": "^1.2.3"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "^2.2.5",

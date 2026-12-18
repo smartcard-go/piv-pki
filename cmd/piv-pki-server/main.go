@@ -9,15 +9,22 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/awnumar/memguard"
+	"github.com/smartcard-go/clikit/cobrax"
+	clikitcfg "github.com/smartcard-go/clikit/config"
+	"github.com/smartcard-go/clikit/sheet"
+	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/piv-pki/internal/api"
 	"github.com/smartcard-go/piv-pki/internal/auth"
@@ -30,50 +37,149 @@ import (
 
 var version = "dev"
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "piv-pki-server:", err)
-		os.Exit(1)
-	}
+type serverConfig struct {
+	configFile       string
+	configUsed       string
+	dbPath           string
+	listenAddr       string
+	publicAddr       string
+	tlsCert          string
+	tlsKey           string
+	passphraseFile   string
+	adminPassword    string
+	mtlsHeader       string
+	mtlsAllow        string
+	corsOrigins      string
+	reflect          bool
+	maintainInterval time.Duration
+	logFormat        string
 }
 
-func run() error {
-	var (
-		dbPath         string
-		listenAddr     string
-		publicAddr     string
-		tlsCert        string
-		tlsKey         string
-		passphraseFile string
-		adminPassword  string
-		mtlsHeader     string
-		mtlsAllow      string
-		maintainEvery  time.Duration
-		showVersion    bool
-	)
-	flag.StringVar(&dbPath, "db", envOr("PIV_PKI_DB", "./piv-pki.db"), "SQLite database path")
-	flag.StringVar(&listenAddr, "listen", envOr("PIV_PKI_LISTEN", ":8443"), "Admin API and web UI listen address")
-	flag.StringVar(&publicAddr, "public-listen", envOr("PIV_PKI_PUBLIC_LISTEN", ":8080"), "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
-	flag.StringVar(&tlsCert, "tls-cert", os.Getenv("PIV_PKI_TLS_CERT"), "TLS certificate PEM file for --listen")
-	flag.StringVar(&tlsKey, "tls-key", os.Getenv("PIV_PKI_TLS_KEY"), "TLS private key PEM file for --listen")
-	flag.StringVar(&passphraseFile, "passphrase-file", os.Getenv("PIV_PKI_PASSPHRASE_FILE"), "File containing CA key passphrase for unattended unlock")
-	flag.StringVar(&adminPassword, "admin-password", os.Getenv("PIV_PKI_ADMIN_PASSWORD"), "Initial admin password (applied only when unconfigured)")
-	flag.StringVar(&mtlsHeader, "mtls-header", os.Getenv("PIV_PKI_MTLS_HEADER"), "Reverse-proxy header holding client cert SHA-256 hex")
-	flag.StringVar(&mtlsAllow, "mtls-allow", os.Getenv("PIV_PKI_MTLS_ALLOW"), "Comma-separated allowed admin client cert SHA-256 fingerprints")
-	flag.DurationVar(&maintainEvery, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
-	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
-	flag.Parse()
+var forbiddenSecretKeys = slices.Concat(
+	clikitcfg.DefaultForbiddenSecretKeys,
+	[]string{"passphrase", "admin-password", "admin_password"},
+)
 
-	if showVersion {
-		fmt.Println("piv-pki-server", version)
-		return nil
+func main() {
+	defer memguard.Purge()
+	os.Exit(cobrax.Main(newRootCmd(), os.Args[1:]))
+}
+
+func newRootCmd() *cobra.Command {
+	cfg := &serverConfig{}
+	root := &cobra.Command{
+		Use:           "piv-pki-server",
+		Short:         "PIV Certification Authority server (ConnectRPC v2 + embedded web UI)",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			switch cmd.Name() {
+			case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd, "completion", "help":
+				return nil
+			}
+			if p := cmd.Parent(); p != nil && p.Name() == "completion" {
+				return nil
+			}
+			return cfg.load(cmd)
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runServer(cmd.Context(), cfg)
+		},
 	}
+	root.SetVersionTemplate("piv-pki-server {{.Version}}\n")
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	pf := root.PersistentFlags()
+	pf.StringVar(&cfg.configFile, "config", "", "YAML, TOML, or JSON config file (env PIV_PKI_SERVER_CONFIG)")
+	pf.StringVar(&cfg.dbPath, "db", "./piv-pki.db", "SQLite database path")
+	pf.StringVar(&cfg.listenAddr, "listen", ":8443", "Admin API and web UI listen address")
+	pf.StringVar(&cfg.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
+	pf.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
+	pf.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
+	pf.StringVar(&cfg.passphraseFile, "passphrase-file", "", "File containing CA key passphrase for unattended unlock")
+	pf.StringVar(&cfg.adminPassword, "admin-password", "", "Initial admin password (applied only when unconfigured)")
+	pf.StringVar(&cfg.mtlsHeader, "mtls-header", "", "Reverse-proxy header holding client cert SHA-256 hex")
+	pf.StringVar(&cfg.mtlsAllow, "mtls-allow", "", "Comma-separated allowed admin client cert SHA-256 fingerprints")
+	pf.StringVar(&cfg.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
+	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
+	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
+	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
+
+	cfgCmd := &cobra.Command{Use: "config", Short: "inspect resolved server configuration"}
+	cfgCmd.AddCommand(&cobra.Command{
+		Use:   "show",
+		Short: "show resolved non-secret settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s := sheet.New(cmd.OutOrStdout())
+			s.Row("Config file", cmpOr(cfg.configUsed, "(none)"))
+			s.Row("DB", cfg.dbPath)
+			s.Row("Listen", cfg.listenAddr)
+			s.Row("Public listen", cmpOr(cfg.publicAddr, "(disabled)"))
+			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
+			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
+			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
+			s.Row("Maintain interval", cfg.maintainInterval.String())
+			s.Row("Log format", cfg.logFormat)
+			return s.Flush()
+		},
+	})
+	root.AddCommand(cfgCmd)
+	return root
+}
+
+func (c *serverConfig) load(cmd *cobra.Command) error {
+	file := c.configFile
+	if file == "" && !cmd.Flags().Changed("config") {
+		file = os.Getenv("PIV_PKI_SERVER_CONFIG")
+	}
+	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
+		AppName:    "piv-pki-server",
+		EnvPrefix:  "PIV_PKI",
+		ConfigFile: file,
+		Defaults: map[string]any{
+			"db":                "./piv-pki.db",
+			"listen":            ":8443",
+			"public-listen":     ":8080",
+			"maintain-interval": time.Hour,
+			"log-format":        "text",
+		},
+		ForbiddenKeys: forbiddenSecretKeys,
+	})
+	if err != nil {
+		return err
+	}
+	c.configUsed = used
+	c.dbPath = v.GetString("db")
+	c.listenAddr = v.GetString("listen")
+	c.publicAddr = v.GetString("public-listen")
+	c.tlsCert = v.GetString("tls-cert")
+	c.tlsKey = v.GetString("tls-key")
+	c.passphraseFile = v.GetString("passphrase-file")
+	if c.adminPassword == "" {
+		c.adminPassword = os.Getenv("PIV_PKI_ADMIN_PASSWORD")
+	}
+	c.mtlsHeader = v.GetString("mtls-header")
+	c.mtlsAllow = v.GetString("mtls-allow")
+	c.corsOrigins = v.GetString("cors-origins")
+	c.reflect = v.GetBool("reflect")
+	c.maintainInterval = v.GetDuration("maintain-interval")
+	c.logFormat = v.GetString("log-format")
+	return nil
+}
+
+func runServer(parent context.Context, cfg *serverConfig) error {
+	var handler slog.Handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	if strings.EqualFold(cfg.logFormat, "json") {
+		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	}
+	log := slog.New(handler)
+
+	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	sqldb, err := db.Open(ctx, dbPath)
+	sqldb, err := db.Open(ctx, cfg.dbPath)
 	if err != nil {
 		return err
 	}
@@ -85,18 +191,14 @@ func run() error {
 	}
 	defer engine.Close()
 
-	var allowed []string
-	if mtlsAllow != "" {
-		allowed = strings.Split(mtlsAllow, ",")
-	}
 	authMgr := auth.New(engine.Queries(), auth.Options{
-		MTLSHeader:     mtlsHeader,
-		MTLSAllowedHex: allowed,
+		MTLSHeader:     cfg.mtlsHeader,
+		MTLSAllowedHex: splitCSV(cfg.mtlsAllow),
 	})
 
-	if adminPassword != "" {
+	if cfg.adminPassword != "" {
 		if configured, err := authMgr.IsConfigured(ctx); err == nil && !configured {
-			if err := authMgr.SetPassword(ctx, adminPassword); err != nil {
+			if err := authMgr.SetPassword(ctx, cfg.adminPassword); err != nil {
 				return fmt.Errorf("set initial admin password: %w", err)
 			}
 			log.Info("configured initial admin password")
@@ -104,8 +206,8 @@ func run() error {
 	}
 
 	passphrase := os.Getenv("PIV_PKI_PASSPHRASE")
-	if passphrase == "" && passphraseFile != "" {
-		b, err := os.ReadFile(passphraseFile)
+	if passphrase == "" && cfg.passphraseFile != "" {
+		b, err := os.ReadFile(cfg.passphraseFile)
 		if err != nil {
 			return fmt.Errorf("read passphrase file: %w", err)
 		}
@@ -115,35 +217,45 @@ func run() error {
 		if err := engine.Unlock(ctx, passphrase); err != nil {
 			return fmt.Errorf("unlock PKI: %w", err)
 		}
-		log.Info("unlocked PKI keys")
+		log.Info("unlocked PKI keys into memguard enclave")
 	}
 
-	go scheduler.Run(ctx, engine, maintainEvery, log)
+	go scheduler.Run(ctx, engine, cfg.maintainInterval, log)
 
 	// Main admin mux: ConnectRPC v2 + embedded SvelteKit SPA.
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
-	apiSrv := api.New(engine, authMgr)
+	apiSrv := api.New(engine, authMgr, api.Options{
+		Reflect:     cfg.reflect,
+		CORSOrigins: splitCSV(cfg.corsOrigins),
+		RateLimit:   true,
+	})
 	adminHandler := apiSrv.Mount(mux)
 
+	protos := new(http.Protocols)
+	protos.SetHTTP1(true)
+	protos.SetUnencryptedHTTP2(true)
+
 	adminSrv := &http.Server{
-		Addr:              listenAddr,
+		Addr:              cfg.listenAddr,
 		Handler:           adminHandler,
+		Protocols:         protos,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	if tlsCert != "" && tlsKey != "" {
+	if cfg.tlsCert != "" && cfg.tlsKey != "" {
 		adminSrv.TLSConfig = &tls.Config{
 			MinVersion: tls.VersionTLS13,
 			ClientAuth: tls.RequestClientCert,
 		}
+		protos.SetHTTP2(true)
 	}
 
 	errCh := make(chan error, 2)
 	go func() {
-		log.Info("admin server listening", "addr", listenAddr, "tls", tlsCert != "")
+		log.Info("admin server listening", "addr", cfg.listenAddr, "tls", cfg.tlsCert != "", "h2c", cfg.tlsCert == "", "reflect", cfg.reflect)
 		var err error
-		if tlsCert != "" && tlsKey != "" {
-			err = adminSrv.ListenAndServeTLS(tlsCert, tlsKey)
+		if cfg.tlsCert != "" && cfg.tlsKey != "" {
+			err = adminSrv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
 		} else {
 			err = adminSrv.ListenAndServe()
 		}
@@ -153,14 +265,14 @@ func run() error {
 	}()
 
 	var pubSrv *http.Server
-	if publicAddr != "" {
+	if cfg.publicAddr != "" {
 		pubSrv = &http.Server{
-			Addr:              publicAddr,
+			Addr:              cfg.publicAddr,
 			Handler:           public.NewHandler(engine),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() {
-			log.Info("public PKI server listening", "addr", publicAddr)
+			log.Info("public PKI server listening", "addr", cfg.publicAddr)
 			if err := pubSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- fmt.Errorf("public server: %w", err)
 			}
@@ -184,9 +296,22 @@ func run() error {
 	return nil
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func splitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
 	}
-	return fallback
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

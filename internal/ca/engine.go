@@ -20,6 +20,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/awnumar/memguard"
 	"github.com/smartcard-go/cms"
 	"github.com/smartcard-go/piv"
 	pki "github.com/smartcard-go/piv-pki"
@@ -79,7 +80,7 @@ type Engine struct {
 
 	mu          sync.RWMutex
 	cfg         *Config
-	passphrase  []byte
+	passphrase  *memguard.Enclave
 	unlocked    bool
 	authorities map[string]*loadedAuthority
 	pending     map[string]*pendingEnrollment // keyed by card_uuid
@@ -103,14 +104,25 @@ func New(ctx context.Context, sqldb *sql.DB) (*Engine, error) {
 // Queries returns the underlying sqlc Queries handle.
 func (e *Engine) Queries() *sqlcgen.Queries { return e.q }
 
-// Close zeroes any in-memory passphrase material.
+// Close clears the encrypted passphrase enclave reference and unloaded keys.
 func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	clear(e.passphrase)
 	e.passphrase = nil
 	e.unlocked = false
 	clear(e.authorities)
+}
+
+func (e *Engine) setPassphraseLocked(pw []byte) {
+	// memguard.NewEnclave seals and wipes the input slice.
+	e.passphrase = memguard.NewEnclave(bytes.Clone(pw))
+}
+
+func (e *Engine) openPassphraseLocked() (*memguard.LockedBuffer, error) {
+	if e.passphrase == nil {
+		return nil, ErrLocked
+	}
+	return e.passphrase.Open()
 }
 
 // IsInitialized reports whether the PKI has been initialized.
@@ -192,8 +204,7 @@ func (e *Engine) Unlock(ctx context.Context, passphrase string) error {
 		}
 		loaded[r.Name] = la
 	}
-	clear(e.passphrase)
-	e.passphrase = bytes.Clone(pw)
+	e.setPassphraseLocked(pw)
 	e.authorities = loaded
 	e.unlocked = true
 	return nil
@@ -350,7 +361,7 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 			e.cfg = nil
 			return nil, nil, "", err
 		}
-		e.passphrase = bytes.Clone(pw)
+		e.setPassphraseLocked(pw)
 		e.authorities = map[string]*loadedAuthority{
 			"root":    {row: rootRow, cert: rootCert},
 			"issuing": {row: issRow, signer: issKey},
@@ -429,7 +440,7 @@ func (e *Engine) InitPKI(ctx context.Context, p InitParams) (*Config, []sqlcgen.
 	cfg.OCSPResponders["issuing"] = ocspName
 
 	e.cfg = cfg
-	e.passphrase = bytes.Clone(pw)
+	e.setPassphraseLocked(pw)
 	e.authorities = map[string]*loadedAuthority{
 		"root":            rootLA,
 		"issuing":         issLA,
@@ -484,7 +495,12 @@ func (e *Engine) CreateIssuingCA(ctx context.Context, name, rootName, algStr str
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}
-	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleIssuing, rootName, alg, cert, key, e.passphrase, now)
+	pwBuf, err := e.openPassphraseLocked()
+	if err != nil {
+		return sqlcgen.Authority{}, err
+	}
+	defer pwBuf.Destroy()
+	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleIssuing, rootName, alg, cert, key, pwBuf.Bytes(), now)
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}

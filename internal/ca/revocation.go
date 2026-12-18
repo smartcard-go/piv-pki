@@ -52,7 +52,12 @@ func (e *Engine) rotateOCSPLocked(ctx context.Context, issuerName string, now ti
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}
-	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleOCSPResponder, issuerName, e.cfg.Algorithms.CA, cert, key, e.passphrase, now)
+	pwBuf, err := e.openPassphraseLocked()
+	if err != nil {
+		return sqlcgen.Authority{}, err
+	}
+	defer pwBuf.Destroy()
+	la, err := e.storeAuthorityLocked(ctx, name, pki.RoleOCSPResponder, issuerName, e.cfg.Algorithms.CA, cert, key, pwBuf.Bytes(), now)
 	if err != nil {
 		return sqlcgen.Authority{}, err
 	}

@@ -292,7 +292,12 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 		}
 
 		if escrowedSigner != nil {
-			wrapped, err := pkcs8.Encrypt(escrowedSigner, e.passphrase)
+			pwBuf, err := e.openPassphraseLocked()
+			if err != nil {
+				return nil, err
+			}
+			wrapped, err := pkcs8.Encrypt(escrowedSigner, pwBuf.Bytes())
+			pwBuf.Destroy()
 			if err != nil {
 				return nil, fmt.Errorf("ca: wrap escrowed 9d: %w", err)
 			}
@@ -515,14 +520,18 @@ func (e *Engine) RecoverKey(ctx context.Context, keyID, passphrase, actor string
 	if err != nil {
 		return sqlcgen.EscrowedKey{}, nil, nil, err
 	}
-	e.mu.RLock()
-	pw := e.passphrase
+	var pw []byte
 	if passphrase != "" {
 		pw = []byte(passphrase)
-	}
-	e.mu.RUnlock()
-	if len(pw) == 0 {
-		return sqlcgen.EscrowedKey{}, nil, nil, ErrLocked
+	} else {
+		e.mu.RLock()
+		pwBuf, err := e.openPassphraseLocked()
+		e.mu.RUnlock()
+		if err != nil {
+			return sqlcgen.EscrowedKey{}, nil, nil, ErrLocked
+		}
+		defer pwBuf.Destroy()
+		pw = pwBuf.Bytes()
 	}
 	key, err := pkcs8.Decrypt([]byte(rec.WrappedKeyPem), pw)
 	if err != nil {

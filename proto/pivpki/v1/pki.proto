@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package pivpki.v1;
 
+import "buf/validate/validate.proto";
+
 // ---------------------------------------------------------------------------
 // AuthService
 // ---------------------------------------------------------------------------
@@ -27,11 +29,11 @@ message AuthStatusResponse {
 }
 
 message SetupRequest {
-  string password = 1;
+  string password = 1 [(buf.validate.field).string.min_len = 8];
 }
 
 message LoginRequest {
-  string password = 1;
+  string password = 1 [(buf.validate.field).string.min_len = 1];
 }
 
 message LoginResponse {
@@ -40,7 +42,7 @@ message LoginResponse {
 }
 
 message UnlockRequest {
-  string passphrase = 1;
+  string passphrase = 1 [(buf.validate.field).string.min_len = 1];
 }
 
 message APIToken {
@@ -58,8 +60,8 @@ message ListAPITokensResponse {
 }
 
 message CreateAPITokenRequest {
-  string name = 1;
-  int32 expires_in_days = 2; // 0 = no expiry
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+  int32 expires_in_days = 2 [(buf.validate.field).int32.gte = 0]; // 0 = no expiry
 }
 
 message CreateAPITokenResponse {
@@ -118,14 +120,14 @@ message PKIConfig {
 }
 
 message InitPKIRequest {
-  string profile = 1;       // "piv" or "piv-i"
-  string organization = 2;
-  string country = 3;
+  string profile = 1 [(buf.validate.field).string = {in: ["", "piv", "piv-i"]}]; // "piv" or "piv-i"
+  string organization = 2 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+  string country = 3 [(buf.validate.field).string = {max_len: 2}];
   string base_url = 4;      // http://... for CRL/AIA/OCSP
   string policy_arc = 5;    // optional; auto-generated under 2.25 if empty
-  int32 agency_code = 6;
-  int32 system_code = 7;
-  string passphrase = 8;    // encrypts CA keys in SQLite
+  int32 agency_code = 6 [(buf.validate.field).int32 = {gte: 0, lte: 9999}];
+  int32 system_code = 7 [(buf.validate.field).int32 = {gte: 0, lte: 9999}];
+  string passphrase = 8 [(buf.validate.field).string.min_len = 8]; // encrypts CA keys in SQLite
   string offline_root_cert_pem = 9; // optional: if set, Root is offline and issuing CA CSR is returned
 }
 
@@ -155,7 +157,7 @@ message ListAuthoritiesResponse {
 }
 
 message CreateIssuingCARequest {
-  string name = 1;
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   string root_name = 2;
   string algorithm = 3; // e.g. "eccp384"
   bool make_default = 4;
@@ -238,7 +240,7 @@ message ListCardholdersResponse {
 }
 
 message CreateCardholderRequest {
-  string name = 1;
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
   string email = 2;
   string upn = 3;
   string employee_affiliation = 4;
@@ -248,8 +250,8 @@ message CreateCardholderRequest {
 }
 
 message UpdateCardholderRequest {
-  string id = 1;
-  string name = 2;
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+  string name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
   string email = 3;
   string upn = 4;
   string employee_affiliation = 5;
@@ -507,9 +509,9 @@ message RevokeCertificateRequest {
 }
 
 message IssueCSRRequest {
-  string csr_pem = 1;
-  string kind = 2; // "tls-server", "tls-client", "smime"
-  int32 validity_days = 3;
+  string csr_pem = 1 [(buf.validate.field).string.min_len = 1];
+  string kind = 2 [(buf.validate.field).string = {in: ["tls-server", "tls-client", "smime"]}]; // "tls-server", "tls-client", "smime"
+  int32 validity_days = 3 [(buf.validate.field).int32 = {gte: 0, lte: 3650}];
 }
 
 // ---------------------------------------------------------------------------

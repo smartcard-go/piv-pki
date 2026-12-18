@@ -7,6 +7,7 @@
 package pivpkiv1
 
 import (
+	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -4429,24 +4430,24 @@ var File_pivpki_v1_pki_proto protoreflect.FileDescriptor
 
 const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\n" +
-	"\x13pivpki/v1/pki.proto\x12\tpivpki.v1\"\a\n" +
+	"\x13pivpki/v1/pki.proto\x12\tpivpki.v1\x1a\x1bbuf/validate/validate.proto\"\a\n" +
 	"\x05Empty\"\xcb\x01\n" +
 	"\x12AuthStatusResponse\x12)\n" +
 	"\x10admin_configured\x18\x01 \x01(\bR\x0fadminConfigured\x12$\n" +
 	"\rauthenticated\x18\x02 \x01(\bR\rauthenticated\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12'\n" +
 	"\x0fpki_initialized\x18\x04 \x01(\bR\x0epkiInitialized\x12!\n" +
-	"\fpki_unlocked\x18\x05 \x01(\bR\vpkiUnlocked\"*\n" +
-	"\fSetupRequest\x12\x1a\n" +
-	"\bpassword\x18\x01 \x01(\tR\bpassword\"*\n" +
-	"\fLoginRequest\x12\x1a\n" +
-	"\bpassword\x18\x01 \x01(\tR\bpassword\"?\n" +
+	"\fpki_unlocked\x18\x05 \x01(\bR\vpkiUnlocked\"3\n" +
+	"\fSetupRequest\x12#\n" +
+	"\bpassword\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\bR\bpassword\"3\n" +
+	"\fLoginRequest\x12#\n" +
+	"\bpassword\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\bpassword\"?\n" +
 	"\rLoginResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x18\n" +
-	"\asubject\x18\x02 \x01(\tR\asubject\"/\n" +
-	"\rUnlockRequest\x12\x1e\n" +
+	"\asubject\x18\x02 \x01(\tR\asubject\"8\n" +
+	"\rUnlockRequest\x12'\n" +
 	"\n" +
-	"passphrase\x18\x01 \x01(\tR\n" +
+	"passphrase\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\n" +
 	"passphrase\"\xc5\x01\n" +
 	"\bAPIToken\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -4461,10 +4462,11 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\a \x01(\tR\tcreatedAt\"D\n" +
 	"\x15ListAPITokensResponse\x12+\n" +
-	"\x06tokens\x18\x01 \x03(\v2\x13.pivpki.v1.APITokenR\x06tokens\"S\n" +
-	"\x15CreateAPITokenRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12&\n" +
-	"\x0fexpires_in_days\x18\x02 \x01(\x05R\rexpiresInDays\"[\n" +
+	"\x06tokens\x18\x01 \x03(\v2\x13.pivpki.v1.APITokenR\x06tokens\"h\n" +
+	"\x15CreateAPITokenRequest\x12\x1e\n" +
+	"\x04name\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\x04name\x12/\n" +
+	"\x0fexpires_in_days\x18\x02 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\rexpiresInDays\"[\n" +
 	"\x16CreateAPITokenResponse\x12)\n" +
 	"\x05token\x18\x01 \x01(\v2\x13.pivpki.v1.APITokenR\x05token\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\"'\n" +
@@ -4502,20 +4504,23 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\x0fcontent_signing\x18\t \x01(\tR\x0econtentSigning\x12,\n" +
 	"\x12card_validity_days\x18\n" +
 	" \x01(\x05R\x10cardValidityDays\x12*\n" +
-	"\x11crl_validity_days\x18\v \x01(\x05R\x0fcrlValidityDays\"\xb7\x02\n" +
-	"\x0eInitPKIRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\"\n" +
-	"\forganization\x18\x02 \x01(\tR\forganization\x12\x18\n" +
-	"\acountry\x18\x03 \x01(\tR\acountry\x12\x19\n" +
+	"\x11crl_validity_days\x18\v \x01(\x05R\x0fcrlValidityDays\"\x82\x03\n" +
+	"\x0eInitPKIRequest\x12-\n" +
+	"\aprofile\x18\x01 \x01(\tB\x13\xbaH\x10r\x0eR\x00R\x03pivR\x05piv-iR\aprofile\x12.\n" +
+	"\forganization\x18\x02 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\forganization\x12!\n" +
+	"\acountry\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x18\x02R\acountry\x12\x19\n" +
 	"\bbase_url\x18\x04 \x01(\tR\abaseUrl\x12\x1d\n" +
 	"\n" +
-	"policy_arc\x18\x05 \x01(\tR\tpolicyArc\x12\x1f\n" +
-	"\vagency_code\x18\x06 \x01(\x05R\n" +
-	"agencyCode\x12\x1f\n" +
-	"\vsystem_code\x18\a \x01(\x05R\n" +
-	"systemCode\x12\x1e\n" +
+	"policy_arc\x18\x05 \x01(\tR\tpolicyArc\x12+\n" +
+	"\vagency_code\x18\x06 \x01(\x05B\n" +
+	"\xbaH\a\x1a\x05\x18\x8fN(\x00R\n" +
+	"agencyCode\x12+\n" +
+	"\vsystem_code\x18\a \x01(\x05B\n" +
+	"\xbaH\a\x1a\x05\x18\x8fN(\x00R\n" +
+	"systemCode\x12'\n" +
 	"\n" +
-	"passphrase\x18\b \x01(\tR\n" +
+	"passphrase\x18\b \x01(\tB\a\xbaH\x04r\x02\x10\bR\n" +
 	"passphrase\x121\n" +
 	"\x15offline_root_cert_pem\x18\t \x01(\tR\x12offlineRootCertPem\"\x9f\x01\n" +
 	"\x0fInitPKIResponse\x12,\n" +
@@ -4542,9 +4547,9 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\f \x01(\tR\tcreatedAt\"Q\n" +
 	"\x17ListAuthoritiesResponse\x126\n" +
-	"\vauthorities\x18\x01 \x03(\v2\x14.pivpki.v1.AuthorityR\vauthorities\"\x8a\x01\n" +
-	"\x16CreateIssuingCARequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\vauthorities\x18\x01 \x03(\v2\x14.pivpki.v1.AuthorityR\vauthorities\"\x95\x01\n" +
+	"\x16CreateIssuingCARequest\x12\x1d\n" +
+	"\x04name\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@R\x04name\x12\x1b\n" +
 	"\troot_name\x18\x02 \x01(\tR\brootName\x12\x1c\n" +
 	"\talgorithm\x18\x03 \x01(\tR\talgorithm\x12!\n" +
 	"\fmake_default\x18\x04 \x01(\bR\vmakeDefault\"4\n" +
@@ -4601,18 +4606,20 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x0e \x01(\tR\tupdatedAt\"R\n" +
 	"\x17ListCardholdersResponse\x127\n" +
-	"\vcardholders\x18\x01 \x03(\v2\x15.pivpki.v1.CardholderR\vcardholders\"\x85\x02\n" +
-	"\x17CreateCardholderRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\vcardholders\x18\x01 \x03(\v2\x15.pivpki.v1.CardholderR\vcardholders\"\x91\x02\n" +
+	"\x17CreateCardholderRequest\x12\x1e\n" +
+	"\x04name\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\x04name\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x10\n" +
 	"\x03upn\x18\x03 \x01(\tR\x03upn\x121\n" +
 	"\x14employee_affiliation\x18\x04 \x01(\tR\x13employeeAffiliation\x12*\n" +
 	"\x11org_affiliation_1\x18\x05 \x01(\tR\x0forgAffiliation1\x12*\n" +
 	"\x11org_affiliation_2\x18\x06 \x01(\tR\x0forgAffiliation2\x12#\n" +
-	"\ragency_serial\x18\a \x01(\tR\fagencySerial\"\x95\x02\n" +
-	"\x17UpdateCardholderRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\ragency_serial\x18\a \x01(\tR\fagencySerial\"\xaa\x02\n" +
+	"\x17UpdateCardholderRequest\x12\x17\n" +
+	"\x02id\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x02id\x12\x1e\n" +
+	"\x04name\x18\x02 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\x04name\x12\x14\n" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x12\x10\n" +
 	"\x03upn\x18\x04 \x01(\tR\x03upn\x121\n" +
 	"\x14employee_affiliation\x18\x05 \x01(\tR\x13employeeAffiliation\x12*\n" +
@@ -4792,11 +4799,14 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\fcertificates\x18\x01 \x03(\v2\x16.pivpki.v1.CertificateR\fcertificates\"J\n" +
 	"\x18RevokeCertificateRequest\x12\x16\n" +
 	"\x06serial\x18\x01 \x01(\tR\x06serial\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\x05R\x06reason\"c\n" +
-	"\x0fIssueCSRRequest\x12\x17\n" +
-	"\acsr_pem\x18\x01 \x01(\tR\x06csrPem\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\x12#\n" +
-	"\rvalidity_days\x18\x03 \x01(\x05R\fvalidityDays\"D\n" +
+	"\x06reason\x18\x02 \x01(\x05R\x06reason\"\x9e\x01\n" +
+	"\x0fIssueCSRRequest\x12 \n" +
+	"\acsr_pem\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06csrPem\x128\n" +
+	"\x04kind\x18\x02 \x01(\tB$\xbaH!r\x1fR\n" +
+	"tls-serverR\n" +
+	"tls-clientR\x05smimeR\x04kind\x12/\n" +
+	"\rvalidity_days\x18\x03 \x01(\x05B\n" +
+	"\xbaH\a\x1a\x05\x18\xc2\x1c(\x00R\fvalidityDays\"D\n" +
 	"\x14ListAuditLogsRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x05R\x06offset\"\xbd\x01\n" +

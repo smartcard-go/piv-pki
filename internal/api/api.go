@@ -6,14 +6,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	connectcors "connectrpc.com/cors"
+	"connectrpc.com/grpchealth/v2"
+	"connectrpc.com/grpcreflect/v2"
+	"connectrpc.com/otelconnect"
+	"connectrpc.com/validate"
+	"github.com/rs/cors"
+	"golang.org/x/time/rate"
 
 	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1"
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
@@ -29,6 +39,15 @@ type reqAuth struct {
 	authenticated bool
 	sessionCookie string
 	secure        bool
+	clientIP      string
+}
+
+// WithAuthForTest attaches an authenticated subject to ctx for in-process testing.
+func WithAuthForTest(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, ctxKey{}, reqAuth{
+		subject:       subject,
+		authenticated: subject != "",
+	})
 }
 
 func authFromCtx(ctx context.Context) reqAuth {
@@ -49,23 +68,100 @@ var unauthenticatedProcedures = map[string]bool{
 	pivpkiv1connect.EnrollmentServiceCompleteEnrollmentProcedure: true,
 }
 
+var rateLimitedProcedures = map[string]bool{
+	pivpkiv1connect.AuthServiceSetupProcedure:                    true,
+	pivpkiv1connect.AuthServiceLoginProcedure:                    true,
+	pivpkiv1connect.AuthServiceUnlockProcedure:                   true,
+	pivpkiv1connect.EnrollmentServiceGetEnrollmentProcedure:      true,
+	pivpkiv1connect.EnrollmentServiceSubmitPublicKeysProcedure:   true,
+	pivpkiv1connect.EnrollmentServiceCompleteEnrollmentProcedure: true,
+}
+
+var allServices = []string{
+	pivpkiv1connect.AuthServiceName,
+	pivpkiv1connect.PKIServiceName,
+	pivpkiv1connect.CardholderServiceName,
+	pivpkiv1connect.CardServiceName,
+	pivpkiv1connect.EnrollmentServiceName,
+	pivpkiv1connect.CertificateServiceName,
+	pivpkiv1connect.AuditServiceName,
+}
+
+// Options configures optional ConnectRPC server features.
+type Options struct {
+	Reflect     bool     // enable gRPC server reflection (v1 + v1alpha)
+	CORSOrigins []string // allowed cross-origin browser origins; empty = same-origin only
+	RateLimit   bool     // enable per-IP rate limiting on auth and enrollment RPCs
+}
+
+type ipLimiter struct {
+	mu       sync.Mutex
+	limiters map[string]*limiterEntry
+}
+
+type limiterEntry struct {
+	lim      *rate.Limiter
+	lastSeen time.Time
+}
+
+func (l *ipLimiter) allow(ip string) bool {
+	if ip == "" {
+		ip = "local"
+	}
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.limiters == nil {
+		l.limiters = make(map[string]*limiterEntry)
+	}
+	if len(l.limiters) > 4096 {
+		for k, v := range l.limiters {
+			if now.Sub(v.lastSeen) > 10*time.Minute {
+				delete(l.limiters, k)
+			}
+		}
+	}
+	e, ok := l.limiters[ip]
+	if !ok {
+		// 10 requests/minute sustained with a burst of 15.
+		e = &limiterEntry{lim: rate.NewLimiter(rate.Every(6*time.Second), 15)}
+		l.limiters[ip] = e
+	}
+	e.lastSeen = now
+	return e.lim.Allow()
+}
+
 // Server wraps the CA engine and auth manager and implements all ConnectRPC v2 services.
 type Server struct {
-	ca   *ca.Engine
-	auth *auth.Manager
+	ca      *ca.Engine
+	auth    *auth.Manager
+	opts    Options
+	limiter ipLimiter
 }
 
-// New constructs a Server and mounts all ConnectRPC v2 handlers onto a new
-// http.Handler (with auth context propagation). Callers should mount the
-// embedded web SPA on "/" before passing requests to Mount.
-func New(engine *ca.Engine, authMgr *auth.Manager) *Server {
-	return &Server{ca: engine, auth: authMgr}
+// New constructs a Server with optional ConnectRPC server configuration.
+func New(engine *ca.Engine, authMgr *auth.Manager, opts ...Options) *Server {
+	var o Options
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return &Server{ca: engine, auth: authMgr, opts: o}
 }
 
-// Mount registers all ConnectRPC v2 services on mux and returns an http.Handler
-// that populates authentication context from each incoming HTTP request.
-func (s *Server) Mount(mux *http.ServeMux) http.Handler {
-	cs := connect.NewServer(s.authInterceptor)
+// ConnectServer constructs the configured *connect.Server with all services,
+// grpchealth/v2, optional grpcreflect/v2, and interceptors (otelconnect,
+// rate limiting, auth, and protovalidate). Useful with connectinprocess for tests.
+func (s *Server) ConnectServer() *connect.Server {
+	var interceptors []connect.ServerInterceptor
+	if otelInt, err := otelconnect.NewServerInterceptor(); err == nil {
+		interceptors = append(interceptors, otelInt)
+	}
+	if s.opts.RateLimit {
+		interceptors = append(interceptors, s.rateLimitInterceptor)
+	}
+	interceptors = append(interceptors, s.authInterceptor, validate.NewServerInterceptor())
+
+	cs := connect.NewServer(interceptors...)
 	pivpkiv1connect.RegisterAuthServiceHandler(cs, s)
 	pivpkiv1connect.RegisterPKIServiceHandler(cs, s)
 	pivpkiv1connect.RegisterCardholderServiceHandler(cs, s)
@@ -73,11 +169,30 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 	pivpkiv1connect.RegisterEnrollmentServiceHandler(cs, s)
 	pivpkiv1connect.RegisterCertificateServiceHandler(cs, s)
 	pivpkiv1connect.RegisterAuditServiceHandler(cs, s)
-	connecthttp.Mount(mux, cs)
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	grpchealth.Register(cs, grpchealth.NewStaticChecker(allServices...))
+	if s.opts.Reflect {
+		grpcreflect.Register(cs, grpcreflect.WithNamer(grpcreflect.NamerFunc(func() []string {
+			return allServices
+		})))
+	}
+	return cs
+}
+
+// Mount registers all ConnectRPC v2 services on mux and wraps it with auth
+// context extraction, Go stdlib CSRF protection (http.CrossOriginProtection),
+// and optional CORS (connectrpc.com/cors + github.com/rs/cors).
+func (s *Server) Mount(mux *http.ServeMux) http.Handler {
+	connecthttp.Mount(mux, s.ConnectServer())
+
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
 		ra := reqAuth{
-			secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+			secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+			clientIP: host,
 		}
 		if c, err := r.Cookie(auth.SessionCookieName); err == nil {
 			ra.sessionCookie = c.Value
@@ -88,17 +203,64 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 		}
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ra)))
 	})
+
+	// CSRF protection for browser requests carrying session cookies.
+	csrf := http.NewCrossOriginProtection()
+	var origins []string
+	for _, o := range s.opts.CORSOrigins {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			origins = append(origins, o)
+			_ = csrf.AddTrustedOrigin(o)
+		}
+	}
+	h = csrf.Handler(h)
+
+	if len(origins) > 0 {
+		c := cors.New(cors.Options{
+			AllowedOrigins:   origins,
+			AllowedMethods:   connectcors.AllowedMethods(),
+			AllowedHeaders:   slices.Concat(connectcors.AllowedHeaders(), []string{"Authorization"}),
+			ExposedHeaders:   connectcors.ExposedHeaders(),
+			AllowCredentials: true,
+			MaxAge:           7200,
+		})
+		h = c.Handler(h)
+	}
+	return h
 }
 
-func (s *Server) authInterceptor(next connect.ServerFunc) connect.ServerFunc {
+func (s *Server) rateLimitInterceptor(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-		if !unauthenticatedProcedures[spec.Procedure] {
-			if !authFromCtx(ctx).authenticated {
-				return connect.NewError(connect.CodeUnauthenticated, "authentication required")
+		if rateLimitedProcedures[spec.Procedure] {
+			ip := authFromCtx(ctx).clientIP
+			if !s.limiter.allow(ip) {
+				return connect.NewError(connect.CodeResourceExhausted, "too many requests; try again shortly")
 			}
 		}
 		return next(ctx, spec, stream)
 	}
+}
+
+func (s *Server) authInterceptor(next connect.ServerFunc) connect.ServerFunc {
+	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+		if isPublicProcedure(spec.Procedure) {
+			return next(ctx, spec, stream)
+		}
+		if !authFromCtx(ctx).authenticated {
+			return connect.NewError(connect.CodeUnauthenticated, "authentication required")
+		}
+		return next(ctx, spec, stream)
+	}
+}
+
+func isPublicProcedure(proc string) bool {
+	if unauthenticatedProcedures[proc] {
+		return true
+	}
+	return strings.HasPrefix(proc, "/grpc.health.v1.") ||
+		strings.HasPrefix(proc, "/grpc.reflection.v1.") ||
+		strings.HasPrefix(proc, "/grpc.reflection.v1alpha.")
 }
 
 // ---------------------------------------------------------------------------

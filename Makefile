@@ -5,7 +5,7 @@ OSES := darwin linux windows
 generate:
 	go generate ./...
 	sqlc generate -f sqlc.yaml
-	buf generate proto --template buf.gen.yaml
+	buf generate --template buf.gen.yaml
 
 web:
 	pnpm --dir web install --frozen-lockfile

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import { toast } from 'svelte-sonner';
+	import { Copy } from '@lucide/svelte';
 	import { cardApi, errMsg, fmtDate, bytesToDataUrl, downloadBytes } from '$lib/api';
 	import type { CardDetail } from '$lib/gen/pivpki/v1/pki_pb';
 
@@ -141,7 +143,7 @@
 					<div class="space-y-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
 						<div class="text-xs font-medium text-emerald-200">Run on the machine with the PIV card inserted:</div>
 						<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-slate-100">{enrollCmd}</pre>
-						<button onclick={() => navigator.clipboard.writeText(enrollCmd)} class="text-xs text-emerald-300 underline">Copy command</button>
+						<button onclick={() => { navigator.clipboard.writeText(enrollCmd); toast.success('Enrollment command copied.'); }} class="inline-flex items-center gap-1 text-xs text-emerald-300 underline"><Copy class="h-3 w-3" /> Copy command</button>
 					</div>
 				{/if}
 			</div>

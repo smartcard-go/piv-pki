@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/scrypt"
 )
 
@@ -27,6 +28,11 @@ const (
 	SessionCookieName = "pivpki_session"
 	adminHashKey      = "admin_password_hash"
 	sessionTTL        = 24 * time.Hour
+
+	argonTime    = 3
+	argonMemory  = 64 * 1024 // 64 MiB
+	argonThreads = 1
+	argonKeyLen  = 32
 )
 
 // Options configures optional mTLS authentication.
@@ -67,7 +73,7 @@ func (m *Manager) IsConfigured(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// SetPassword hashes and persists the admin password.
+// SetPassword hashes (Argon2id) and persists the admin password.
 func (m *Manager) SetPassword(ctx context.Context, password string) error {
 	if len(password) < 8 {
 		return errors.New("admin password must be at least 8 characters")
@@ -76,11 +82,10 @@ func (m *Manager) SetPassword(ctx context.Context, password string) error {
 	if _, err := rand.Read(salt); err != nil {
 		return err
 	}
-	dk, err := scrypt.Key([]byte(password), salt, 32768, 8, 1, 32)
-	if err != nil {
-		return err
-	}
-	encoded := fmt.Sprintf("scrypt$%s$%s", hex.EncodeToString(salt), hex.EncodeToString(dk))
+	dk := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	encoded := fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version, argonMemory, argonTime, argonThreads,
+		hex.EncodeToString(salt), hex.EncodeToString(dk))
 	return m.q.SetSetting(ctx, sqlcgen.SetSettingParams{
 		Key:       adminHashKey,
 		Value:     encoded,
@@ -88,7 +93,7 @@ func (m *Manager) SetPassword(ctx context.Context, password string) error {
 	})
 }
 
-// VerifyPassword checks password against the stored scrypt hash.
+// VerifyPassword checks password against the stored Argon2id (or legacy scrypt) hash.
 func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, error) {
 	stored, err := m.q.GetSetting(ctx, adminHashKey)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -98,22 +103,40 @@ func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, er
 		return false, err
 	}
 	parts := strings.Split(stored, "$")
-	if len(parts) != 3 || parts[0] != "scrypt" {
+	switch {
+	case len(parts) == 5 && parts[0] == "argon2id":
+		var mem, t uint32
+		var p uint8
+		if _, err := fmt.Sscanf(parts[2], "m=%d,t=%d,p=%d", &mem, &t, &p); err != nil {
+			return false, errors.New("corrupt argon2id parameters")
+		}
+		salt, err := hex.DecodeString(parts[3])
+		if err != nil {
+			return false, err
+		}
+		want, err := hex.DecodeString(parts[4])
+		if err != nil {
+			return false, err
+		}
+		got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
+		return subtle.ConstantTimeCompare(got, want) == 1, nil
+	case len(parts) == 3 && parts[0] == "scrypt":
+		salt, err := hex.DecodeString(parts[1])
+		if err != nil {
+			return false, err
+		}
+		want, err := hex.DecodeString(parts[2])
+		if err != nil {
+			return false, err
+		}
+		got, err := scrypt.Key([]byte(password), salt, 32768, 8, 1, len(want))
+		if err != nil {
+			return false, err
+		}
+		return subtle.ConstantTimeCompare(got, want) == 1, nil
+	default:
 		return false, errors.New("corrupt password hash")
 	}
-	salt, err := hex.DecodeString(parts[1])
-	if err != nil {
-		return false, err
-	}
-	want, err := hex.DecodeString(parts[2])
-	if err != nil {
-		return false, err
-	}
-	got, err := scrypt.Key([]byte(password), salt, 32768, 8, 1, len(want))
-	if err != nil {
-		return false, err
-	}
-	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
 // CreateSession creates a new opaque session token stored as SHA-256.
