@@ -74,6 +74,12 @@ func TestOfflineRootImportIssuingCert(t *testing.T) {
 		t.Fatalf("expected 2 authorities and non-empty CSR, got %d auths", len(auths))
 	}
 
+	// Re-download pending Issuing CA CSR on demand.
+	csrData, csrFile, csrCT, err := eng.ExportBundle(ctx, "issuing", "csr")
+	if err != nil || csrFile != "issuing.csr.pem" || csrCT != "application/pkcs10" || len(csrData) == 0 {
+		t.Fatalf("ExportBundle csr: file=%q ct=%q len=%d err=%v", csrFile, csrCT, len(csrData), err)
+	}
+
 	// Reject importing a certificate signed by an unrelated root CA.
 	wrongKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

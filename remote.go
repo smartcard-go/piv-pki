@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/smartcard-go/piv"
@@ -126,3 +127,49 @@ func IssuedBundleName(name string) string { return issuedName(name) }
 
 // FormatSlot returns a lowercase two-hex-digit PIV slot name (e.g. "9a").
 func FormatSlot(s piv.Slot) string { return fmt.Sprintf("%02x", byte(s)) }
+
+// ParseSlot parses a standard PIV slot name ("9a", "9c", "9d", "9e").
+func ParseSlot(s string) (piv.Slot, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "9a":
+		return piv.SlotAuthentication, nil
+	case "9c":
+		return piv.SlotSignature, nil
+	case "9d":
+		return piv.SlotKeyManagement, nil
+	case "9e":
+		return piv.SlotCardAuthentication, nil
+	default:
+		return 0, fmt.Errorf("unsupported PIV slot %q", s)
+	}
+}
+
+// ParseAlgorithm parses a key algorithm name, falling back to def if unrecognized.
+func ParseAlgorithm(s string, def Algorithm) Algorithm {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "p256", "eccp256":
+		return ECCP256
+	case "p384", "eccp384":
+		return ECCP384
+	case "rsa2048":
+		return RSA2048
+	case "rsa3072":
+		return RSA3072
+	default:
+		return def
+	}
+}
+
+// PIVAlgorithm maps an algorithm name to the corresponding piv.Algorithm.
+func PIVAlgorithm(s string) piv.Algorithm {
+	switch ParseAlgorithm(s, ECCP256) {
+	case ECCP384:
+		return piv.ECCP384
+	case RSA2048:
+		return piv.RSA2048
+	case RSA3072:
+		return piv.RSA3072
+	default:
+		return piv.ECCP256
+	}
+}

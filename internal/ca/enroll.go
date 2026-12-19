@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/x509"
@@ -15,7 +14,6 @@ import (
 	"image"
 	_ "image/jpeg" // register JPEG decoder for portraits
 	_ "image/png"  // register PNG decoder for portraits
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +25,7 @@ import (
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"github.com/smartcard-go/piv-pki/internal/num"
 )
 
 // CreateEnrollmentTokenParams configures a one-time enrollment token.
@@ -52,7 +51,7 @@ func (e *Engine) CreateEnrollmentToken(ctx context.Context, p CreateEnrollmentTo
 		slots = []string{"9a", "9c", "9d", "9e"}
 	}
 	for i, s := range slots {
-		sl, err := parseSlot(s)
+		sl, err := pki.ParseSlot(s)
 		if err != nil {
 			return sqlcgen.EnrollmentToken{}, "", err
 		}
@@ -164,7 +163,7 @@ func (e *Engine) GetEnrollment(ctx context.Context, secret string) (*EnrollmentP
 		Cardholder:    holder,
 		Slots:         strings.Split(tok.SlotsCsv, ","),
 		KeyAlgorithm:  cfg.Algorithms.Card.String(),
-		MaxObjectSize: clampInt32(card.MaxObjectSize),
+		MaxObjectSize: num.ClampNonNegInt32(card.MaxObjectSize),
 	}, nil
 }
 
@@ -292,7 +291,7 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 func indexSlotKeys(keys []SlotKeyInput) (map[string]SlotKeyInput, error) {
 	bySlot := make(map[string]SlotKeyInput, len(keys))
 	for _, k := range keys {
-		sl, err := parseSlot(k.Slot)
+		sl, err := pki.ParseSlot(k.Slot)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +311,7 @@ func (e *Engine) issueSlotCertLocked(
 	issuer *loadedAuthority,
 	now time.Time,
 ) (IssuedSlotArtifact, bool, error) {
-	sl, err := parseSlot(slotName)
+	sl, err := pki.ParseSlot(slotName)
 	if err != nil {
 		return IssuedSlotArtifact{}, false, err
 	}
@@ -643,16 +642,3 @@ func buildPKICardholder(cfg *pki.Config, card *sqlcgen.Card, holder *sqlcgen.Car
 	cf.Printed.AgencyCardSerialNumber = holder.AgencySerial
 	return cfg.NewCardholder(cf, exp.Add(-24*time.Hour))
 }
-
-func clampInt32(v int64) int32 {
-	if v > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	if v < 0 {
-		return 0
-	}
-	return int32(v)
-}
-
-// compile-time check for ecdh import usage.
-var _ *ecdh.PublicKey

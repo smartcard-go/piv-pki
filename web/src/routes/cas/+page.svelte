@@ -217,6 +217,8 @@
 								{#if a.role === 'issuing'}
 									<button onclick={() => rotateOCSP(a.name)} disabled={busy} class="rounded border border-sky-700 px-2 py-1 text-xs text-sky-300 hover:bg-sky-900/40">Rotate OCSP</button>
 								{/if}
+							{:else if !a.isOffline}
+								<button onclick={() => download(a.name, 'csr')} class="rounded border border-amber-700 px-2 py-1 text-xs text-amber-200 hover:bg-amber-900/40">Download CSR</button>
 							{/if}
 						</td>
 					</tr>

@@ -3,7 +3,6 @@ package ca
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
@@ -363,5 +362,3 @@ func matchOCSPIssuer(req *ocsp.Request, issuer *x509.Certificate) bool {
 	kh.Write(spki.PublicKey.Bytes)
 	return bytes.Equal(nh.Sum(nil), req.IssuerNameHash) && bytes.Equal(kh.Sum(nil), req.IssuerKeyHash)
 }
-
-var _ crypto.Signer
