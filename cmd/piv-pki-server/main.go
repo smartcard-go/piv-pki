@@ -74,6 +74,7 @@ type serverConfig struct {
 	tsnetEphemeral    bool
 	tsnetTLS          bool
 	tsnetFunnel       bool
+	tsnetAllowUsers   string
 	maintainInterval  time.Duration
 	logFormat         string
 	temporalMode      string
@@ -153,6 +154,7 @@ func newRootCmd() *cobra.Command {
 	pf.BoolVar(&cfg.tsnetEphemeral, "tsnet-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
 	pf.BoolVar(&cfg.tsnetTLS, "tsnet-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
 	pf.BoolVar(&cfg.tsnetFunnel, "tsnet-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
+	pf.StringVar(&cfg.tsnetAllowUsers, "tsnet-allow-users", "", "Comma-separated Tailscale user logins allowed passwordless admin access via WhoIs (e.g. user@example.com)")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -180,6 +182,7 @@ func newRootCmd() *cobra.Command {
 			if cfg.tsnetHostname != "" {
 				s.Row("Tailscale state dir", cfg.resolvedTSNetDir())
 				s.Row("Tailscale HTTPS", strconv.FormatBool(cfg.tsnetTLS || cfg.tsnetFunnel))
+				s.Row("Tailscale WhoIs admins", cmpOr(cfg.tsnetAllowUsers, "(disabled)"))
 			}
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
@@ -272,6 +275,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.tsnetEphemeral = v.GetBool("tsnet-ephemeral")
 	c.tsnetTLS = v.GetBool("tsnet-tls")
 	c.tsnetFunnel = v.GetBool("tsnet-funnel")
+	c.tsnetAllowUsers = v.GetString("tsnet-allow-users")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -333,15 +337,15 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	}
 	defer runner.Stop()
 
-	var tsLn net.Listener
+	var tsInst *tsnetInstance
 	var tsFQDN string
 	if strings.TrimSpace(cfg.tsnetHostname) != "" {
-		var closeTS func() error
-		tsLn, tsFQDN, closeTS, err = startTSNet(ctx, cfg, log)
+		tsInst, err = startTSNet(ctx, cfg, log)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = closeTS() }()
+		tsFQDN = tsInst.fqdn
+		defer func() { _ = tsInst.close() }()
 	}
 
 	var acmeHandler http.Handler
@@ -361,7 +365,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 	}
-	tsHTTP := serveTSNetHTTP(ctx, tsLn, adminSrv.Handler, cfg, tsFQDN, log, errCh)
+	tsHTTP := serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	pubSrv := servePublicHTTP(ctx, cfg, engine, log, errCh)
 
 	select {
@@ -407,18 +411,19 @@ func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	return acmeSrv, nil
 }
 
-func serveTSNetHTTP(ctx context.Context, ln net.Listener, h http.Handler, cfg *serverConfig, fqdn string, log *slog.Logger, errCh chan<- error) *http.Server {
-	if ln == nil {
+func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, cfg *serverConfig, log *slog.Logger, errCh chan<- error) *http.Server {
+	if tsInst == nil {
 		return nil
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	handler := wrapTSNetWhoIs(h, tsInst.lc, splitCSV(cfg.tsnetAllowUsers))
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		scheme := "https"
 		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
 			scheme = "http"
 		}
-		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(fqdn, cfg.tsnetHostname), "funnel", cfg.tsnetFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(tsInst.fqdn, cfg.tsnetHostname), "funnel", cfg.tsnetFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
+		if err := srv.Serve(tsInst.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("tsnet server: %w", err)
 		}
 	}()
