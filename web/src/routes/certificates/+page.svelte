@@ -65,14 +65,20 @@
 
 	<form onsubmit={issueCSR} class="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
 		<div class="text-sm font-semibold text-white">Sign CSR</div>
-		<div class="grid gap-3 sm:grid-cols-3">
-			<select bind:value={csrKind} class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
-				<option value="tls-server">TLS Server</option>
-				<option value="tls-client">TLS Client</option>
-				<option value="smime">S/MIME</option>
-			</select>
-			<input type="number" bind:value={csrDays} min="1" max="3650" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
-			<button type="submit" disabled={busy || !csrPem.trim()} class="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">Sign & Download</button>
+		<div class="grid items-end gap-3 sm:grid-cols-3">
+			<label class="flex flex-col gap-1">
+				<span class="text-xs text-slate-400">Certificate Profile</span>
+				<select bind:value={csrKind} class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
+					<option value="tls-server">TLS Server</option>
+					<option value="tls-client">TLS Client</option>
+					<option value="smime">S/MIME</option>
+				</select>
+			</label>
+			<label class="flex flex-col gap-1">
+				<span class="text-xs text-slate-400">Validity (days)</span>
+				<input type="number" bind:value={csrDays} min="1" max="3650" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+			</label>
+			<button type="submit" disabled={busy || !csrPem.trim()} class="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">Sign &amp; Download</button>
 		</div>
 		<textarea bind:value={csrPem} rows="3" placeholder="-----BEGIN CERTIFICATE REQUEST-----" class="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-xs text-white"></textarea>
 	</form>
@@ -107,7 +113,7 @@
 						<td class="px-4 py-2.5 text-xs text-slate-400">{fmtDate(c.notAfter)}</td>
 						<td class="px-4 py-2.5 space-x-2 whitespace-nowrap text-right">
 							<button onclick={() => downloadBytes(c.certPem, `${c.serial.slice(0, 12)}.pem`, 'application/x-pem-file')} class="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-200 hover:bg-slate-800">PEM</button>
-							{#if !c.revokedAt}
+							{#if !c.revokedAt && c.kind !== 'root'}
 								<button onclick={() => revoke(c.serial)} class="rounded border border-rose-800 px-2 py-0.5 text-xs text-rose-300 hover:bg-rose-900/30">Revoke</button>
 							{/if}
 						</td>

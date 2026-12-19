@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { pkiApi, errMsg, fmtDate, downloadBytes } from '$lib/api';
 	import type { Authority, CRLInfo } from '$lib/gen/pivpki/v1/pki_pb';
 
 	let authorities = $state<Authority[]>([]);
 	let crls = $state<CRLInfo[]>([]);
+	let defaultIssuingCa = $state('');
 	let error = $state('');
 	let notice = $state('');
 	let busy = $state(false);
@@ -20,6 +22,16 @@
 	let attestationRootsCount = $state(0);
 
 	const pendingIssuing = $derived(authorities.filter((a) => a.role === 'issuing' && !a.certPem));
+	const trustSnippet = `sudo piv-pki --server https://<ca-host>:8443 --token <token> trust install\n# Or using the downloaded root.pem:\nsudo cp root.pem /etc/pki/ca-trust/source/anchors/piv-pki-root.crt && sudo update-ca-trust extract`;
+
+	async function copyTrust() {
+		try {
+			await navigator.clipboard.writeText(trustSnippet);
+			toast.success('Copied Fedora trust commands.');
+		} catch {
+			toast.error('Clipboard copy failed.');
+		}
+	}
 
 	async function load() {
 		try {
@@ -30,6 +42,7 @@
 			]);
 			authorities = a.authorities;
 			crls = c.crls;
+			defaultIssuingCa = cfg.issuingCa;
 			attestationRootsCount = cfg.attestationRootsPem.length;
 			attestationRootsText = cfg.attestationRootsPem.join('\n');
 			const firstPending = a.authorities.find((x) => x.role === 'issuing' && !x.certPem);
@@ -204,6 +217,7 @@
 					<tr class="hover:bg-slate-800/30">
 						<td class="px-4 py-3 font-medium text-white">
 							{a.name}
+							{#if a.role === 'issuing' && a.name === defaultIssuingCa}<span class="ml-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">DEFAULT</span>{/if}
 							{#if a.isOffline}<span class="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">OFFLINE</span>{/if}
 							{#if !a.certPem}<span class="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">PENDING CERT</span>{/if}
 						</td>
@@ -304,10 +318,11 @@
 	</section>
 
 	<section class="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-		<h2 class="text-sm font-semibold text-white">Trust Root CA on Fedora / RHEL</h2>
+		<div class="flex items-center justify-between gap-2">
+			<h2 class="text-sm font-semibold text-white">Trust Root CA on Fedora / RHEL</h2>
+			<button type="button" onclick={copyTrust} class="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-200 hover:bg-slate-800">Copy</button>
+		</div>
 		<p class="text-xs text-slate-400">Install the Root CA into the system trust store using the CLI or <code class="rounded bg-slate-950 px-1">update-ca-trust</code>:</p>
-		<pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">sudo piv-pki --server https://&lt;ca-host&gt;:8443 --token &lt;token&gt; trust install
-# Or using the downloaded root.pem:
-sudo cp root.pem /etc/pki/ca-trust/source/anchors/piv-pki-root.crt &amp;&amp; sudo update-ca-trust extract</pre>
+		<pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">{trustSnippet}</pre>
 	</section>
 </div>

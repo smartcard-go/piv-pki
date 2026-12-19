@@ -1,7 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { sshApi, errMsg, fmtDate } from '$lib/api';
 	import type { SSHAuthority, SSHCertificate } from '$lib/gen/pivpki/v1/pki_pb';
+
+	async function copyText(text: string, label: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success(`Copied ${label}.`);
+		} catch {
+			toast.error('Clipboard copy failed.');
+		}
+	}
 
 	let authorities = $state<SSHAuthority[]>([]);
 	let certs = $state<SSHCertificate[]>([]);
@@ -115,12 +125,13 @@
 		{#if authorities.length > 0}
 			<div class="space-y-3">
 				{#each authorities as a}
+					{@const line = a.role === 'host' ? `@cert-authority * ${a.publicKey}` : a.publicKey}
 					<div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-						<div class="flex items-center justify-between text-xs">
-							<span class="font-semibold uppercase text-sky-300">{a.role} CA</span>
-							<span class="font-mono text-slate-400">{a.algorithm}</span>
+						<div class="flex items-center justify-between gap-2 text-xs">
+							<span class="font-semibold uppercase text-sky-300">{a.role} CA <span class="ml-1.5 font-mono font-normal text-slate-400">{a.algorithm}</span></span>
+							<button type="button" onclick={() => copyText(line, `${a.role} CA public key`)} class="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-200 hover:bg-slate-800">Copy</button>
 						</div>
-						<pre class="mt-2 overflow-x-auto font-mono text-xs text-slate-200">{a.role === 'host' ? `@cert-authority * ${a.publicKey}` : a.publicKey}</pre>
+						<pre class="mt-2 overflow-x-auto font-mono text-xs text-slate-200">{line}</pre>
 					</div>
 				{/each}
 			</div>
@@ -130,25 +141,25 @@
 	<section class="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
 		<h2 class="text-sm font-semibold text-white">Sign SSH Public Key</h2>
 		<form onsubmit={signKey} class="space-y-3">
-			<div class="flex flex-wrap gap-3">
-				<label class="space-y-1">
+			<div class="grid items-end gap-3 sm:grid-cols-4">
+				<label class="flex flex-col gap-1">
 					<span class="text-xs text-slate-400">Type</span>
 					<select bind:value={signType} class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
 						<option value="user">User</option>
 						<option value="host">Host</option>
 					</select>
 				</label>
-				<label class="flex-1 space-y-1">
+				<label class="flex flex-col gap-1">
 					<span class="text-xs text-slate-400">Principals (comma-separated)</span>
 					<input bind:value={signPrincipals} required placeholder="christopher,root" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 				</label>
-				<label class="space-y-1">
+				<label class="flex flex-col gap-1">
 					<span class="text-xs text-slate-400">Key ID (optional)</span>
-					<input bind:value={signKeyId} placeholder="laptop-piv" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+					<input bind:value={signKeyId} placeholder="laptop-piv" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 				</label>
-				<label class="space-y-1">
+				<label class="flex flex-col gap-1">
 					<span class="text-xs text-slate-400">TTL (hours)</span>
-					<input type="number" bind:value={signTtlHours} min="1" class="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+					<input type="number" bind:value={signTtlHours} min="1" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 				</label>
 			</div>
 			<textarea
@@ -163,7 +174,10 @@
 
 		{#if signedCert}
 			<div class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
-				<div class="text-xs font-medium text-emerald-200">Signed OpenSSH certificate (save as <code class="rounded bg-slate-950 px-1">id-cert.pub</code>):</div>
+				<div class="flex items-center justify-between gap-2">
+					<div class="text-xs font-medium text-emerald-200">Signed OpenSSH certificate (save as <code class="rounded bg-slate-950 px-1">id-cert.pub</code>):</div>
+					<button type="button" onclick={() => copyText(signedCert, 'SSH certificate')} class="rounded border border-emerald-700 px-2 py-0.5 text-xs text-emerald-200 hover:bg-emerald-900/40">Copy</button>
+				</div>
 				<pre class="mt-1 overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-white">{signedCert}</pre>
 			</div>
 		{/if}
@@ -199,6 +213,8 @@
 								{/if}
 							</td>
 						</tr>
+					{:else}
+						<tr><td colspan="7" class="py-6 text-center text-slate-500">No SSH certificates issued yet.</td></tr>
 					{/each}
 				</tbody>
 			</table>

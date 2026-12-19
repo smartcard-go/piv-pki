@@ -12,6 +12,8 @@
 		ScrollText,
 		Settings,
 		Terminal,
+		Menu,
+		X,
 		Lock,
 		Unlock,
 		LogOut
@@ -25,6 +27,7 @@
 	let confirm = $state('');
 	let passphrase = $state('');
 	let busy = $state(false);
+	let mobileOpen = $state(false);
 
 	onMount(() => {
 		authStore.refresh();
@@ -150,8 +153,36 @@
 		</form>
 	</div>
 {:else}
-	<div class="flex min-h-screen">
-		<aside class="flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/60 p-4">
+	<div class="flex min-h-screen flex-col md:flex-row">
+		<header class="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-4 py-3 md:hidden">
+			<div class="flex items-center gap-2.5">
+				<span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600 text-white"><ShieldCheck class="h-4 w-4" /></span>
+				<span class="text-sm font-semibold text-white">piv-pki</span>
+			</div>
+			<button
+				type="button"
+				onclick={() => (mobileOpen = !mobileOpen)}
+				aria-label="Toggle navigation"
+				class="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+			>
+				{#if mobileOpen}<X class="h-5 w-5" />{:else}<Menu class="h-5 w-5" />{/if}
+			</button>
+		</header>
+
+		{#if mobileOpen}
+			<button
+				type="button"
+				aria-label="Close navigation"
+				onclick={() => (mobileOpen = false)}
+				class="fixed inset-0 z-30 bg-slate-950/70 md:hidden"
+			></button>
+		{/if}
+
+		<aside
+			class="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900 p-4 transition-transform md:static md:translate-x-0 md:bg-slate-900/60 {mobileOpen
+				? 'translate-x-0'
+				: '-translate-x-full'}"
+		>
 			<div class="px-2 py-3">
 				<div class="flex items-center gap-2.5">
 					<span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600 text-white"><ShieldCheck class="h-4 w-4" /></span>
@@ -177,6 +208,7 @@
 					{@const active = page.url.pathname === item.href || (item.href !== '/' && page.url.pathname.startsWith(item.href))}
 					<a
 						href={item.href}
+						onclick={() => (mobileOpen = false)}
 						class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors {active
 							? 'bg-sky-500/15 text-sky-300'
 							: 'text-slate-300 hover:bg-slate-800/70 hover:text-white'}"
@@ -195,7 +227,7 @@
 			</div>
 		</aside>
 
-		<main class="flex-1 overflow-auto p-6 lg:p-8">
+		<main class="min-w-0 flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
 			{#if authStore.state.pkiInitialized && !authStore.state.pkiUnlocked}
 				<form onsubmit={handleUnlock} class="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
 					<div class="min-w-60 flex-1">

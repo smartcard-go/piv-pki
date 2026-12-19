@@ -68,6 +68,12 @@ type serverConfig struct {
 	backupKeep        int
 	alertWebhook      string
 	alertWindow       time.Duration
+	tsnetHostname     string
+	tsnetStateDir     string
+	tsnetAuthKey      string
+	tsnetEphemeral    bool
+	tsnetTLS          bool
+	tsnetFunnel       bool
 	maintainInterval  time.Duration
 	logFormat         string
 	temporalMode      string
@@ -82,7 +88,7 @@ type serverConfig struct {
 
 var forbiddenSecretKeys = slices.Concat(
 	clikitcfg.DefaultForbiddenSecretKeys,
-	[]string{"passphrase", "admin-password", "admin_password"},
+	[]string{"passphrase", "admin-password", "admin_password", "tsnet-authkey", "tsnet_authkey"},
 )
 
 func main() {
@@ -141,6 +147,12 @@ func newRootCmd() *cobra.Command {
 	pf.IntVar(&cfg.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
 	pf.StringVar(&cfg.alertWebhook, "alert-webhook", "", "Webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord/Slack)")
 	pf.DurationVar(&cfg.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
+	pf.StringVar(&cfg.tsnetHostname, "tsnet-hostname", "", "Tailscale tsnet node hostname (empty = disabled; serves Admin API over Tailscale)")
+	pf.StringVar(&cfg.tsnetStateDir, "tsnet-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
+	pf.StringVar(&cfg.tsnetAuthKey, "tsnet-authkey", "", "Tailscale auth key (or set TS_AUTHKEY env var)")
+	pf.BoolVar(&cfg.tsnetEphemeral, "tsnet-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
+	pf.BoolVar(&cfg.tsnetTLS, "tsnet-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
+	pf.BoolVar(&cfg.tsnetFunnel, "tsnet-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -161,14 +173,19 @@ func newRootCmd() *cobra.Command {
 			s := sheet.New(cmd.OutOrStdout())
 			s.Row("Config file", cmpOr(cfg.configUsed, "(none)"))
 			s.Row("DB", cfg.dbPath)
-			s.Row("Listen", cfg.listenAddr)
+			s.Row("Listen", cmpOr(cfg.listenAddr, "(disabled)"))
 			s.Row("Public listen", cmpOr(cfg.publicAddr, "(disabled)"))
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
+			s.Row("Tailscale tsnet", cmpOr(cfg.tsnetHostname, "(disabled)"))
+			if cfg.tsnetHostname != "" {
+				s.Row("Tailscale state dir", cfg.resolvedTSNetDir())
+				s.Row("Tailscale HTTPS", strconv.FormatBool(cfg.tsnetTLS || cfg.tsnetFunnel))
+			}
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
 			s.Row("ACME enabled", strconv.FormatBool(cfg.acmeEnabled))
 			if cfg.acmeEnabled {
-				s.Row("ACME base URL", cfg.resolvedACMEBaseURL())
+				s.Row("ACME base URL", cfg.resolvedACMEBaseURL(""))
 				s.Row("ACME require EAB", strconv.FormatBool(cfg.acmeRequireEAB))
 				s.Row("ACME domains", cmpOr(cfg.acmeDomains, "(any)"))
 				s.Row("ACME validity days", strconv.Itoa(cfg.acmeValidityDays))
@@ -213,6 +230,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 			"backup-interval":    24 * time.Hour,
 			"backup-keep":        7,
 			"alert-window":       14 * 24 * time.Hour,
+			"tsnet-tls":          true,
 			"maintain-interval":  time.Hour,
 			"log-format":         "text",
 			"temporal-mode":      "embedded",
@@ -249,6 +267,11 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.backupKeep = v.GetInt("backup-keep")
 	c.alertWebhook = v.GetString("alert-webhook")
 	c.alertWindow = v.GetDuration("alert-window")
+	c.tsnetHostname = v.GetString("tsnet-hostname")
+	c.tsnetStateDir = v.GetString("tsnet-state-dir")
+	c.tsnetEphemeral = v.GetBool("tsnet-ephemeral")
+	c.tsnetTLS = v.GetBool("tsnet-tls")
+	c.tsnetFunnel = v.GetBool("tsnet-funnel")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -310,51 +333,36 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	}
 	defer runner.Stop()
 
-	var acmeHandler http.Handler
-	if cfg.acmeEnabled {
-		baseURL := cfg.resolvedACMEBaseURL()
-		acmeSrv, err := acme.New(ctx, engine, sqldb, acme.Options{
-			BaseURL:              baseURL,
-			AllowInsecureBaseURL: strings.HasPrefix(baseURL, "http://"),
-			RequireEAB:           cfg.acmeRequireEAB,
-			AllowedDomains:       splitCSV(cfg.acmeDomains),
-			ValidityDays:         cfg.acmeValidityDays,
-			Logger:               log.With("component", "acme"),
-		})
+	var tsLn net.Listener
+	var tsFQDN string
+	if strings.TrimSpace(cfg.tsnetHostname) != "" {
+		var closeTS func() error
+		tsLn, tsFQDN, closeTS, err = startTSNet(ctx, cfg, log)
 		if err != nil {
-			return fmt.Errorf("init ACME server: %w", err)
+			return err
 		}
-		acmeHandler = acmeSrv
-		go func() {
-			if err := acmeSrv.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				log.ErrorContext(ctx, "ACME worker exited", "err", err)
-			}
-		}()
+		defer func() { _ = closeTS() }()
 	}
 
+	var acmeHandler http.Handler
+	if cfg.acmeEnabled {
+		acmeHandler, err = initACMEHandler(ctx, cfg, engine, sqldb, tsFQDN, log)
+		if err != nil {
+			return err
+		}
+	}
 	var estHandler http.Handler
 	if cfg.estEnabled {
 		estHandler = est.NewHandler(engine, authMgr, est.Options{ValidityDays: cfg.estValidityDays})
 	}
 
 	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler)
-	errCh := make(chan error, 2)
-	go serveAdmin(ctx, adminSrv, cfg, log, errCh)
-
-	var pubSrv *http.Server
-	if cfg.publicAddr != "" {
-		pubSrv = &http.Server{
-			Addr:              cfg.publicAddr,
-			Handler:           public.NewHandler(engine),
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		go func() {
-			log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
-			if err := pubSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("public server: %w", err)
-			}
-		}()
+	errCh := make(chan error, 3)
+	if cfg.listenAddr != "" {
+		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 	}
+	tsHTTP := serveTSNetHTTP(ctx, tsLn, adminSrv.Handler, cfg, tsFQDN, log, errCh)
+	pubSrv := servePublicHTTP(ctx, cfg, engine, log, errCh)
 
 	select {
 	case <-ctx.Done():
@@ -366,16 +374,85 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_ = adminSrv.Shutdown(shutCtx)
+	if cfg.listenAddr != "" {
+		_ = adminSrv.Shutdown(shutCtx)
+	}
+	if tsHTTP != nil {
+		_ = tsHTTP.Shutdown(shutCtx)
+	}
 	if pubSrv != nil {
 		_ = pubSrv.Shutdown(shutCtx)
 	}
 	return nil
 }
 
-func (c *serverConfig) resolvedACMEBaseURL() string {
+func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, tsFQDN string, log *slog.Logger) (http.Handler, error) {
+	baseURL := cfg.resolvedACMEBaseURL(tsFQDN)
+	acmeSrv, err := acme.New(ctx, engine, sqldb, acme.Options{
+		BaseURL:              baseURL,
+		AllowInsecureBaseURL: strings.HasPrefix(baseURL, "http://"),
+		RequireEAB:           cfg.acmeRequireEAB,
+		AllowedDomains:       splitCSV(cfg.acmeDomains),
+		ValidityDays:         cfg.acmeValidityDays,
+		Logger:               log.With("component", "acme"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init ACME server: %w", err)
+	}
+	go func() {
+		if err := acmeSrv.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.ErrorContext(ctx, "ACME worker exited", "err", err)
+		}
+	}()
+	return acmeSrv, nil
+}
+
+func serveTSNetHTTP(ctx context.Context, ln net.Listener, h http.Handler, cfg *serverConfig, fqdn string, log *slog.Logger, errCh chan<- error) *http.Server {
+	if ln == nil {
+		return nil
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		scheme := "https"
+		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
+			scheme = "http"
+		}
+		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(fqdn, cfg.tsnetHostname), "funnel", cfg.tsnetFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("tsnet server: %w", err)
+		}
+	}()
+	return srv
+}
+
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, log *slog.Logger, errCh chan<- error) *http.Server {
+	if cfg.publicAddr == "" {
+		return nil
+	}
+	srv := &http.Server{
+		Addr:              cfg.publicAddr,
+		Handler:           public.NewHandler(engine),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("public server: %w", err)
+		}
+	}()
+	return srv
+}
+
+func (c *serverConfig) resolvedACMEBaseURL(tsFQDN string) string {
 	if strings.TrimSpace(c.acmeBaseURL) != "" {
 		return strings.TrimRight(strings.TrimSpace(c.acmeBaseURL), "/")
+	}
+	if tsFQDN != "" {
+		scheme := "https"
+		if !c.tsnetTLS && !c.tsnetFunnel {
+			scheme = "http"
+		}
+		return scheme + "://" + tsFQDN + "/acme"
 	}
 	scheme := "http"
 	if c.tlsCert != "" && c.tlsKey != "" {

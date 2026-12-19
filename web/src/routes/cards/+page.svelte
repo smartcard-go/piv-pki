@@ -60,15 +60,24 @@
 
 	{#if error}<div class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm text-rose-200">{error}</div>{/if}
 
-	<form onsubmit={create} class="grid gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-4">
-		<select bind:value={cardholderId} required class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
-			<option value="" disabled>Select cardholder…</option>
-			{#each holders as h}
-				<option value={h.id}>{h.name}</option>
-			{/each}
-		</select>
-		<input bind:value={label} placeholder="Label (e.g. Primary Key)" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
-		<input type="number" bind:value={maxObjectSize} min="0" placeholder="Max obj bytes (0=default)" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+	<form onsubmit={create} class="grid items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-4">
+		<label class="flex flex-col gap-1">
+			<span class="text-xs text-slate-400">Cardholder</span>
+			<select bind:value={cardholderId} required class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
+				<option value="" disabled>Select cardholder…</option>
+				{#each holders as h}
+					<option value={h.id}>{h.name}</option>
+				{/each}
+			</select>
+		</label>
+		<label class="flex flex-col gap-1">
+			<span class="text-xs text-slate-400">Label</span>
+			<input bind:value={label} placeholder="Primary Key" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+		</label>
+		<label class="flex flex-col gap-1">
+			<span class="text-xs text-slate-400">Max Object Bytes (0 = default)</span>
+			<input type="number" bind:value={maxObjectSize} min="0" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+		</label>
 		<button type="submit" disabled={busy || !cardholderId} class="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">Allocate Card</button>
 	</form>
 

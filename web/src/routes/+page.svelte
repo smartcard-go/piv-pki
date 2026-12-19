@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { pkiApi, errMsg, fmtDate } from '$lib/api';
 	import { authStore } from '$lib/auth.svelte';
 	import type { DashboardResponse } from '$lib/gen/pivpki/v1/pki_pb';
@@ -46,6 +47,7 @@
 			});
 			passphrase = '';
 			issuingCsr = res.issuingCsrPem;
+			toast.success('PKI initialized.');
 			await authStore.refresh();
 			await load();
 		} catch (err) {

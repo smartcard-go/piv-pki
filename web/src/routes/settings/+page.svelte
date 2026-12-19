@@ -1,7 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { authApi, pkiApi, errMsg, fmtDate } from '$lib/api';
 	import type { ACMEAccountInfo, ACMEEABKey, ACMEOrderInfo, APIToken, PKIConfig } from '$lib/gen/pivpki/v1/pki_pb';
+
+	async function copyText(text: string, label: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success(`Copied ${label}.`);
+		} catch {
+			toast.error('Clipboard copy failed.');
+		}
+	}
 
 	let tokens = $state<APIToken[]>([]);
 	let eabKeys = $state<ACMEEABKey[]>([]);
@@ -78,6 +88,7 @@
 		if (!confirm('Revoke this ACME EAB credential?')) return;
 		try {
 			await pkiApi.revokeACMEEABKey({ id: kid });
+			if (newEab?.kid === kid) newEab = null;
 			await load();
 		} catch (e) {
 			error = errMsg(e);
@@ -87,7 +98,7 @@
 
 <div class="mx-auto max-w-5xl space-y-6">
 	<div>
-		<h1 class="text-2xl font-semibold text-white">Settings & API Tokens</h1>
+		<h1 class="text-2xl font-semibold text-white">Settings &amp; API Tokens</h1>
 		<p class="text-sm text-slate-400">Manage Bearer tokens for <code class="rounded bg-slate-900 px-1">piv-pki --token</code>, ACME EAB credentials, and active PKI configuration.</p>
 	</div>
 
@@ -96,20 +107,23 @@
 	<section class="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
 		<h2 class="text-sm font-semibold text-white">API Tokens</h2>
 		<form onsubmit={create} class="flex flex-wrap items-end gap-3">
-			<label class="space-y-1">
+			<label class="flex flex-col gap-1">
 				<span class="text-xs text-slate-400">Name</span>
 				<input bind:value={name} required placeholder="laptop-cli" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 			</label>
-			<label class="space-y-1">
+			<label class="flex flex-col gap-1">
 				<span class="text-xs text-slate-400">Expires (days, 0 = never)</span>
-				<input type="number" bind:value={expiresInDays} min="0" class="w-32 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+				<input type="number" bind:value={expiresInDays} min="0" class="w-36 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 			</label>
 			<button type="submit" class="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500">Create Token</button>
 		</form>
 
 		{#if newSecret}
 			<div class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
-				<div class="text-xs font-medium text-emerald-200">Copy this token now — it will not be shown again:</div>
+				<div class="flex items-center justify-between gap-2">
+					<div class="text-xs font-medium text-emerald-200">Copy this token now — it will not be shown again:</div>
+					<button type="button" onclick={() => copyText(newSecret, 'API token')} class="rounded border border-emerald-700 px-2 py-0.5 text-xs text-emerald-200 hover:bg-emerald-900/40">Copy</button>
+				</div>
 				<pre class="mt-1 overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-white">{newSecret}</pre>
 			</div>
 		{/if}
@@ -140,6 +154,8 @@
 								{/if}
 							</td>
 						</tr>
+					{:else}
+						<tr><td colspan="6" class="py-6 text-center text-slate-500">No API tokens created yet.</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -152,7 +168,7 @@
 			<p class="mt-0.5 text-xs text-slate-400">One-time credentials for registering ACME clients (Caddy, certbot, Traefik, cert-manager) against <code class="rounded bg-slate-950 px-1">/acme/directory</code> when <code class="rounded bg-slate-950 px-1">--acme</code> is enabled.</p>
 		</div>
 		<form onsubmit={createEAB} class="flex flex-wrap items-end gap-3">
-			<label class="space-y-1">
+			<label class="flex flex-col gap-1">
 				<span class="text-xs text-slate-400">Client Name</span>
 				<input bind:value={eabName} required placeholder="caddy-homelab" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
 			</label>
@@ -160,13 +176,16 @@
 		</form>
 
 		{#if newEab}
+			{@const eabCmd = `certbot certonly --standalone --server https://<ca-host>/acme/directory --eab-kid ${newEab.kid} --eab-hmac-key ${newEab.hmacKey} -d app.home.arpa`}
 			<div class="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
-				<div class="text-xs font-medium text-emerald-200">Copy these EAB credentials now — the HMAC key will not be shown again:</div>
+				<div class="flex items-center justify-between gap-2">
+					<div class="text-xs font-medium text-emerald-200">Copy these EAB credentials now — the HMAC key will not be shown again:</div>
+					<button type="button" onclick={() => copyText(eabCmd, 'certbot EAB command')} class="rounded border border-emerald-700 px-2 py-0.5 text-xs text-emerald-200 hover:bg-emerald-900/40">Copy certbot</button>
+				</div>
 				<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-white">KID:      {newEab.kid}
 HMAC Key: {newEab.hmacKey}</pre>
 				<div class="text-xs text-slate-300">Example certbot usage:</div>
-				<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-slate-200">certbot certonly --standalone --server https://&lt;ca-host&gt;/acme/directory \
-  --eab-kid {newEab.kid} --eab-hmac-key {newEab.hmacKey} -d app.home.arpa</pre>
+				<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-slate-200">{eabCmd}</pre>
 			</div>
 		{/if}
 
@@ -196,6 +215,8 @@ HMAC Key: {newEab.hmacKey}</pre>
 								{/if}
 							</td>
 						</tr>
+					{:else}
+						<tr><td colspan="6" class="py-6 text-center text-slate-500">No ACME EAB keys created yet.</td></tr>
 					{/each}
 				</tbody>
 			</table>

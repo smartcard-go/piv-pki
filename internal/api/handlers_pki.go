@@ -99,17 +99,34 @@ func (s *Server) CreateAPIToken(ctx context.Context, req *v1.CreateAPITokenReque
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
+	_ = s.ca.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+		Actor:      authFromCtx(ctx).subject,
+		Action:     "auth.create_token",
+		TargetType: "api_token",
+		TargetID:   rec.ID,
+		Detail:     rec.Name,
+		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+	})
 	return &v1.CreateAPITokenResponse{Token: toProtoAPIToken(&rec), Secret: secret}, nil
 }
 
 func (s *Server) RevokeAPIToken(ctx context.Context, req *v1.RevokeAPITokenRequest) (*v1.Empty, error) {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
 	err := s.ca.Queries().RevokeAPIToken(ctx, sqlcgen.RevokeAPITokenParams{
-		RevokedAt: sql.NullString{String: time.Now().UTC().Format(time.RFC3339), Valid: true},
+		RevokedAt: sql.NullString{String: nowStr, Valid: true},
 		ID:        req.GetId(),
 	})
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
+	_ = s.ca.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+		Actor:      authFromCtx(ctx).subject,
+		Action:     "auth.revoke_token",
+		TargetType: "api_token",
+		TargetID:   req.GetId(),
+		Detail:     "",
+		CreatedAt:  nowStr,
+	})
 	return &v1.Empty{}, nil
 }
 
