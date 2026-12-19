@@ -164,16 +164,17 @@ func TestOIDCLoginFlow(t *testing.T) {
 	idp := newMockOIDCProvider(t)
 	mgr := newTestAuthManager(t)
 
-	var auditedSubject string
-	h, err := auth.NewOIDCHandler(t.Context(), mgr, auth.OIDCConfig{
+	var auditedSubject, auditedRole string
+	h, err := auth.NewOIDCHandler(t.Context(), mgr, &auth.OIDCConfig{
 		IssuerURL:    idp.srv.URL,
 		ClientID:     "piv-pki-client",
 		ClientSecret: "piv-pki-secret",
 		AllowEmails:  []string{"Alice@Example.com"},
 		DisplayName:  "Authelia",
 		HTTPClient:   idp.srv.Client(),
-		OnLogin: func(_ context.Context, subject string) {
+		OnLogin: func(_ context.Context, subject, role string) {
 			auditedSubject = subject
+			auditedRole = role
 		},
 	})
 	if err != nil {
@@ -182,6 +183,7 @@ func TestOIDCLoginFlow(t *testing.T) {
 	if h.DisplayName() != "Authelia" {
 		t.Fatalf("DisplayName = %q, want Authelia", h.DisplayName())
 	}
+	_ = auditedRole
 
 	// Step 1: start login
 	loginReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://pki.example.com/auth/oidc/login", nil)
@@ -248,7 +250,7 @@ func TestOIDCDisallowedEmailAndBadState(t *testing.T) {
 	idp := newMockOIDCProvider(t)
 	mgr := newTestAuthManager(t)
 
-	h, err := auth.NewOIDCHandler(t.Context(), mgr, auth.OIDCConfig{
+	h, err := auth.NewOIDCHandler(t.Context(), mgr, &auth.OIDCConfig{
 		IssuerURL:   idp.srv.URL,
 		ClientID:    "piv-pki-client",
 		AllowEmails: []string{"alice@example.com"},

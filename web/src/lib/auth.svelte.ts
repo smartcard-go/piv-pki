@@ -5,10 +5,12 @@ export interface AuthState {
 	adminConfigured: boolean;
 	authenticated: boolean;
 	subject: string;
+	role: string;
 	pkiInitialized: boolean;
 	pkiUnlocked: boolean;
 	oidcEnabled: boolean;
 	oidcDisplayName: string;
+	webauthnEnabled: boolean;
 }
 
 class AuthStore {
@@ -17,10 +19,12 @@ class AuthStore {
 		adminConfigured: false,
 		authenticated: false,
 		subject: '',
+		role: '',
 		pkiInitialized: false,
 		pkiUnlocked: false,
 		oidcEnabled: false,
-		oidcDisplayName: ''
+		oidcDisplayName: '',
+		webauthnEnabled: false
 	});
 
 	async refresh() {
@@ -31,10 +35,12 @@ class AuthStore {
 				adminConfigured: res.adminConfigured,
 				authenticated: res.authenticated,
 				subject: res.subject,
+				role: res.role,
 				pkiInitialized: res.pkiInitialized,
 				pkiUnlocked: res.pkiUnlocked,
 				oidcEnabled: res.oidcEnabled,
-				oidcDisplayName: res.oidcDisplayName
+				oidcDisplayName: res.oidcDisplayName,
+				webauthnEnabled: res.webauthnEnabled
 			};
 		} catch {
 			this.state.loading = false;

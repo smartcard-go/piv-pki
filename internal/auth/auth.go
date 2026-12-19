@@ -28,6 +28,8 @@ import (
 
 const (
 	SessionCookieName = "pivpki_session"
+	RoleAdmin         = "admin"
+	RoleCardholder    = "cardholder"
 	adminHashKey      = "admin_password_hash"
 	sessionTTL        = 24 * time.Hour
 
@@ -47,9 +49,11 @@ type Authenticator interface {
 	SetPasswordIfUnconfigured(ctx context.Context, password string) error
 	VerifyPassword(ctx context.Context, password string) (bool, error)
 	CreateSession(ctx context.Context, subject string) (string, error)
+	CreateSessionWithRole(ctx context.Context, subject, role string) (string, error)
 	DeleteSession(ctx context.Context, raw string) error
 	CreateAPIToken(ctx context.Context, id, name string, expiresInDays int32) (sqlcgen.ApiToken, string, error)
 	Authenticate(ctx context.Context, r *http.Request) (string, bool)
+	AuthenticateWithRole(ctx context.Context, r *http.Request) (string, string, bool)
 }
 
 // Options configures optional mTLS authentication.
@@ -192,8 +196,16 @@ func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, er
 	}
 }
 
-// CreateSession creates a new opaque session token stored as SHA-256.
+// CreateSession creates a new opaque admin session token stored as SHA-256.
 func (m *Manager) CreateSession(ctx context.Context, subject string) (string, error) {
+	return m.CreateSessionWithRole(ctx, subject, RoleAdmin)
+}
+
+// CreateSessionWithRole creates a new opaque session token with an explicit role ("admin" or "cardholder").
+func (m *Manager) CreateSessionWithRole(ctx context.Context, subject, role string) (string, error) {
+	if role != RoleCardholder {
+		role = RoleAdmin
+	}
 	raw, err := randomToken(32)
 	if err != nil {
 		return "", err
@@ -202,6 +214,7 @@ func (m *Manager) CreateSession(ctx context.Context, subject string) (string, er
 	if err := m.q.InsertSession(ctx, sqlcgen.InsertSessionParams{
 		TokenHash: HashToken(raw),
 		Subject:   subject,
+		Role:      role,
 		ExpiresAt: now.Add(sessionTTL).Format(time.RFC3339),
 		CreatedAt: now.Format(time.RFC3339),
 	}); err != nil {
@@ -256,37 +269,46 @@ func (m *Manager) CreateAPIToken(ctx context.Context, id, name string, expiresIn
 // Authenticate inspects an incoming HTTP request (Bearer token, session cookie,
 // or mTLS fingerprint) and returns (subject, true) if authenticated.
 func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (string, bool) {
-	now := time.Now().UTC()
-	if subj, ok := m.authenticateBearer(ctx, r.Header.Get("Authorization"), now); ok {
-		return subj, true
-	}
-	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
-		if subj, ok := m.checkSession(ctx, c.Value, now); ok {
-			return subj, true
-		}
-	}
-	return m.authenticateMTLS(r)
+	subj, _, ok := m.AuthenticateWithRole(ctx, r)
+	return subj, ok
 }
 
-func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.Time) (string, bool) {
+// AuthenticateWithRole inspects an incoming HTTP request and returns (subject, role, ok).
+func (m *Manager) AuthenticateWithRole(ctx context.Context, r *http.Request) (subject, role string, ok bool) {
+	now := time.Now().UTC()
+	if subj, rle, ok := m.authenticateBearer(ctx, r.Header.Get("Authorization"), now); ok {
+		return subj, rle, true
+	}
+	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+		if subj, rle, ok := m.checkSession(ctx, c.Value, now); ok {
+			return subj, rle, true
+		}
+	}
+	if subj, ok := m.authenticateMTLS(r); ok {
+		return subj, RoleAdmin, true
+	}
+	return "", "", false
+}
+
+func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.Time) (subject, role string, ok bool) {
 	if len(hdr) <= 7 || !strings.EqualFold(hdr[:7], "bearer ") {
-		return "", false
+		return "", "", false
 	}
 	tok := strings.TrimSpace(hdr[7:])
 	if tok == "" {
-		return "", false
+		return "", "", false
 	}
 	if rec, err := m.q.GetAPITokenByHash(ctx, HashToken(tok)); err == nil {
 		if rec.ExpiresAt.Valid {
 			if t, err := time.Parse(time.RFC3339, rec.ExpiresAt.String); err == nil && now.After(t) {
-				return "", false
+				return "", "", false
 			}
 		}
 		_ = m.q.TouchAPIToken(ctx, sqlcgen.TouchAPITokenParams{
 			LastUsedAt: sql.NullString{String: now.Format(time.RFC3339), Valid: true},
 			ID:         rec.ID,
 		})
-		return "token:" + rec.Name, true
+		return "token:" + rec.Name, RoleAdmin, true
 	}
 	return m.checkSession(ctx, tok, now)
 }
@@ -311,17 +333,21 @@ func (m *Manager) authenticateMTLS(r *http.Request) (string, bool) {
 	return "", false
 }
 
-func (m *Manager) checkSession(ctx context.Context, raw string, now time.Time) (string, bool) {
+func (m *Manager) checkSession(ctx context.Context, raw string, now time.Time) (subject, role string, ok bool) {
 	sess, err := m.q.GetSession(ctx, HashToken(raw))
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	exp, err := time.Parse(time.RFC3339, sess.ExpiresAt)
 	if err != nil || now.After(exp) {
 		_ = m.q.DeleteSession(ctx, HashToken(raw))
-		return "", false
+		return "", "", false
 	}
-	return sess.Subject, true
+	role = sess.Role
+	if role == "" {
+		role = RoleAdmin
+	}
+	return sess.Subject, role, true
 }
 
 // HashToken returns the lowercase SHA-256 hex digest of a secret token.

@@ -16,10 +16,13 @@
 		X,
 		Lock,
 		Unlock,
-		LogOut
+		LogOut,
+		KeyRound
 	} from '@lucide/svelte';
 	import { authApi, errMsg } from '$lib/api';
 	import { authStore } from '$lib/auth.svelte';
+	import { loginWithPasskey } from '$lib/webauthn';
+	import SelfServicePortal from '$lib/SelfServicePortal.svelte';
 
 	let { children } = $props();
 
@@ -28,8 +31,15 @@
 	let passphrase = $state('');
 	let busy = $state(false);
 	let mobileOpen = $state(false);
+	let nextUrl = $state('');
+
+	function safeNext(raw: string | null): string {
+		if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '';
+		return raw;
+	}
 
 	onMount(() => {
+		nextUrl = safeNext(page.url.searchParams.get('next'));
 		const oidcErr = page.url.searchParams.get('oidc_error');
 		if (oidcErr) {
 			toast.error(oidcErr);
@@ -51,6 +61,16 @@
 		{ href: '/settings', label: 'Settings & Tokens', icon: Settings }
 	];
 
+	function finishLoginRedirect(): boolean {
+		if (nextUrl) {
+			const target = nextUrl;
+			nextUrl = '';
+			window.location.href = target;
+			return true;
+		}
+		return false;
+	}
+
 	async function handleSetup(e: Event) {
 		e.preventDefault();
 		if (password.length < 8) {
@@ -68,7 +88,7 @@
 			password = '';
 			confirm = '';
 			toast.success('Administrator account created.');
-			await authStore.refresh();
+			if (!finishLoginRedirect()) await authStore.refresh();
 		} catch (err) {
 			toast.error(errMsg(err));
 		} finally {
@@ -83,7 +103,20 @@
 			await authApi.login({ password });
 			password = '';
 			toast.success('Signed in.');
-			await authStore.refresh();
+			if (!finishLoginRedirect()) await authStore.refresh();
+		} catch (err) {
+			toast.error(errMsg(err));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handlePasskeyLogin() {
+		busy = true;
+		try {
+			await loginWithPasskey();
+			toast.success('Signed in with passkey.');
+			if (!finishLoginRedirect()) await authStore.refresh();
 		} catch (err) {
 			toast.error(errMsg(err));
 		} finally {
@@ -111,6 +144,10 @@
 		toast('Signed out.');
 		await authStore.refresh();
 	}
+
+	const oidcLoginHref = $derived(
+		nextUrl ? `/auth/oidc/login?next=${encodeURIComponent(nextUrl)}` : '/auth/oidc/login'
+	);
 </script>
 
 <Toaster theme="dark" position="top-right" richColors />
@@ -157,21 +194,38 @@
 			<button type="submit" disabled={busy} class="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">
 				{busy ? 'Signing in…' : 'Sign In'}
 			</button>
-			{#if authStore.state.oidcEnabled}
+			{#if authStore.state.oidcEnabled || authStore.state.webauthnEnabled}
 				<div class="relative flex items-center py-1">
 					<div class="flex-grow border-t border-slate-800"></div>
 					<span class="mx-3 shrink text-xs uppercase tracking-wider text-slate-500">or</span>
 					<div class="flex-grow border-t border-slate-800"></div>
 				</div>
-				<a
-					href="/auth/oidc/login"
-					class="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:border-sky-500/60 hover:bg-slate-800"
-				>
-					Sign in with {authStore.state.oidcDisplayName || 'OpenID Connect'}
-				</a>
+				<div class="space-y-2.5">
+					{#if authStore.state.oidcEnabled}
+						<a
+							href={oidcLoginHref}
+							class="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:border-sky-500/60 hover:bg-slate-800"
+						>
+							Sign in with {authStore.state.oidcDisplayName || 'OpenID Connect'}
+						</a>
+					{/if}
+					{#if authStore.state.webauthnEnabled}
+						<button
+							type="button"
+							onclick={handlePasskeyLogin}
+							disabled={busy}
+							class="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:border-sky-500/60 hover:bg-slate-800 disabled:opacity-50"
+						>
+							<KeyRound class="h-4 w-4 text-sky-400" />
+							Sign in with Passkey / FIDO2
+						</button>
+					{/if}
+				</div>
 			{/if}
 		</form>
 	</div>
+{:else if authStore.state.role === 'cardholder'}
+	<SelfServicePortal subject={authStore.state.subject} onLogout={handleLogout} />
 {:else}
 	<div class="flex min-h-screen flex-col md:flex-row">
 		<header class="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-4 py-3 md:hidden">

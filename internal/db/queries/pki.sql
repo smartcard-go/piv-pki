@@ -39,6 +39,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 -- name: GetCardholder :one
 SELECT * FROM cardholders WHERE id = ?;
 
+-- name: GetCardholderByEmail :one
+SELECT * FROM cardholders WHERE LOWER(email) = LOWER(?) LIMIT 1;
+
 -- name: ListCardholders :many
 SELECT * FROM cardholders ORDER BY name ASC;
 
@@ -94,6 +97,9 @@ SELECT * FROM certificates ORDER BY created_at DESC;
 
 -- name: ListCertificatesByCard :many
 SELECT * FROM certificates WHERE card_uuid = ? ORDER BY kind ASC;
+
+-- name: ListCertificatesByCardholder :many
+SELECT * FROM certificates WHERE cardholder_id = ? ORDER BY created_at DESC;
 
 -- name: ListRevokedByIssuer :many
 SELECT * FROM certificates WHERE issuer = ? AND revoked_at IS NOT NULL ORDER BY revoked_at ASC;
@@ -170,8 +176,8 @@ ORDER BY c.issuer ASC, c.is_delta ASC;
 
 -- Sessions
 -- name: InsertSession :exec
-INSERT INTO sessions (token_hash, subject, expires_at, created_at)
-VALUES (?, ?, ?, ?);
+INSERT INTO sessions (token_hash, subject, role, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?);
 
 -- name: GetSession :one
 SELECT * FROM sessions WHERE token_hash = ?;
@@ -292,4 +298,25 @@ SELECT * FROM ssh_certificates WHERE revoked_at IS NOT NULL ORDER BY serial ASC;
 
 -- name: RevokeSSHCertificate :exec
 UPDATE ssh_certificates SET revoked_at = ? WHERE serial = ? AND revoked_at IS NULL;
+
+-- WebAuthn Credentials
+-- name: InsertWebAuthnCredential :exec
+INSERT INTO webauthn_credentials (id, name, subject, credential_json, created_at)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: GetWebAuthnCredential :one
+SELECT * FROM webauthn_credentials WHERE id = ?;
+
+-- name: ListWebAuthnCredentials :many
+SELECT * FROM webauthn_credentials ORDER BY created_at DESC;
+
+-- name: UpdateWebAuthnCredential :exec
+UPDATE webauthn_credentials SET credential_json = ?, last_used_at = ? WHERE id = ?;
+
+-- name: DeleteWebAuthnCredential :exec
+DELETE FROM webauthn_credentials WHERE id = ?;
+
+-- name: CountWebAuthnCredentials :one
+SELECT COUNT(*) FROM webauthn_credentials;
+
 

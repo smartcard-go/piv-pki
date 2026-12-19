@@ -146,6 +146,8 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.enrollCmd(),
 		a.recoverCmd(),
 		a.rootCmd(),
+		a.loginCmd(),
+		a.logoutCmd(),
 		a.statusCmd(),
 		a.cardCmd(),
 		a.verifyCmd(),

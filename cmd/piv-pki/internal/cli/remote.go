@@ -26,7 +26,12 @@ func (a *App) serverURL() (string, error) {
 		u = strings.TrimSpace(os.Getenv("PIV_PKI_SERVER"))
 	}
 	if u == "" {
-		return "", clierr.Usage("set --server or PIV_PKI_SERVER")
+		if creds, err := loadSavedCredentials(); err == nil {
+			u = strings.TrimSpace(creds.Server)
+		}
+	}
+	if u == "" {
+		return "", clierr.Usage("set --server, PIV_PKI_SERVER, or run `piv-pki login --server <url>`")
 	}
 	return strings.TrimRight(u, "/"), nil
 }
@@ -35,7 +40,13 @@ func (a *App) authToken() string {
 	if a.Token != "" {
 		return a.Token
 	}
-	return os.Getenv("PIV_PKI_TOKEN")
+	if tok := os.Getenv("PIV_PKI_TOKEN"); tok != "" {
+		return tok
+	}
+	if creds, err := loadSavedCredentials(); err == nil {
+		return creds.Token
+	}
+	return ""
 }
 
 func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {

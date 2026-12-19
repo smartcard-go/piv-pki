@@ -15,6 +15,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/num"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,6 +28,7 @@ func (s *Server) Status(ctx context.Context, _ *v1.Empty) (*v1.AuthStatusRespons
 		return nil, toConnectErr(err)
 	}
 	ra := authFromCtx(ctx)
+	webauthnEnabled := s.opts.HasWebAuthnCredentials != nil && s.opts.HasWebAuthnCredentials(ctx)
 	return &v1.AuthStatusResponse{
 		AdminConfigured: configured,
 		Authenticated:   ra.authenticated,
@@ -35,6 +37,8 @@ func (s *Server) Status(ctx context.Context, _ *v1.Empty) (*v1.AuthStatusRespons
 		PkiUnlocked:     s.ca.IsUnlocked(),
 		OidcEnabled:     s.opts.OIDCEnabled,
 		OidcDisplayName: s.opts.OIDCDisplayName,
+		Role:            ra.role,
+		WebauthnEnabled: webauthnEnabled,
 	}, nil
 }
 
@@ -54,12 +58,14 @@ func (s *Server) Login(ctx context.Context, req *v1.LoginRequest) (*v1.LoginResp
 		return nil, toConnectErr(err)
 	}
 	if !ok {
+		telemetry.RecordAuthEvent(ctx, "password", "failure")
 		return nil, connect.NewError(connect.CodeUnauthenticated, "invalid password")
 	}
 	tok, err := s.auth.CreateSession(ctx, "admin")
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
+	telemetry.RecordAuthEvent(ctx, "password", "success")
 	if ci, ok := connect.CallInfoForServerContext(ctx); ok {
 		ra := authFromCtx(ctx)
 		ci.ResponseHeader().Add("Set-Cookie", auth.SessionCookieHeader(tok, ra.secure, 86400))

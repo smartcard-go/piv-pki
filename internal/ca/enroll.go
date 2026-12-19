@@ -26,6 +26,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/num"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
 // CreateEnrollmentTokenParams configures a one-time enrollment token.
@@ -516,7 +517,17 @@ func buildCVC(smSPKIDER, cardUUID []byte, signer *loadedAuthority) ([]byte, erro
 
 // CompleteEnrollment signs the Security Object (EF.SO) over the raw PIV data
 // objects read back from the card, marks the card active, and consumes the token.
-func (e *Engine) CompleteEnrollment(ctx context.Context, secret string, objects map[uint32][]byte) ([]byte, sqlcgen.Card, error) {
+func (e *Engine) CompleteEnrollment(ctx context.Context, secret string, objects map[uint32][]byte) (_ []byte, _ sqlcgen.Card, retErr error) {
+	ctx, span := telemetry.StartSpan(ctx, "ca.complete_enrollment")
+	defer func() {
+		if retErr != nil {
+			telemetry.RecordEnrollmentCompleted(ctx, "error")
+		} else {
+			telemetry.RecordEnrollmentCompleted(ctx, "success")
+		}
+		span.End()
+	}()
+
 	tok, err := e.lookupEnrollmentToken(ctx, secret)
 	if err != nil {
 		return nil, sqlcgen.Card{}, err

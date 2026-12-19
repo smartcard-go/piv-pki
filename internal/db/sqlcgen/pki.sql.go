@@ -49,6 +49,17 @@ func (q *Queries) CountStats(ctx context.Context, expiringBefore string) (CountS
 	return i, err
 }
 
+const countWebAuthnCredentials = `-- name: CountWebAuthnCredentials :one
+SELECT COUNT(*) FROM webauthn_credentials
+`
+
+func (q *Queries) CountWebAuthnCredentials(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWebAuthnCredentials)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteCard = `-- name: DeleteCard :exec
 DELETE FROM cards WHERE card_uuid = ?
 `
@@ -82,6 +93,15 @@ DELETE FROM sessions WHERE token_hash = ?
 
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := q.db.ExecContext(ctx, deleteSession, tokenHash)
+	return err
+}
+
+const deleteWebAuthnCredential = `-- name: DeleteWebAuthnCredential :exec
+DELETE FROM webauthn_credentials WHERE id = ?
+`
+
+func (q *Queries) DeleteWebAuthnCredential(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteWebAuthnCredential, id)
 	return err
 }
 
@@ -280,6 +300,33 @@ func (q *Queries) GetCardholder(ctx context.Context, id string) (Cardholder, err
 	return i, err
 }
 
+const getCardholderByEmail = `-- name: GetCardholderByEmail :one
+SELECT id, name, email, upn, cardholder_uuid, employee_affiliation, org_affiliation_1, org_affiliation_2, agency_serial, facial_image, facial_mime, fingerprints, iris_images, created_at, updated_at FROM cardholders WHERE LOWER(email) = LOWER(?) LIMIT 1
+`
+
+func (q *Queries) GetCardholderByEmail(ctx context.Context, lower string) (Cardholder, error) {
+	row := q.db.QueryRowContext(ctx, getCardholderByEmail, lower)
+	var i Cardholder
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.Upn,
+		&i.CardholderUuid,
+		&i.EmployeeAffiliation,
+		&i.OrgAffiliation1,
+		&i.OrgAffiliation2,
+		&i.AgencySerial,
+		&i.FacialImage,
+		&i.FacialMime,
+		&i.Fingerprints,
+		&i.IrisImages,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getCertificate = `-- name: GetCertificate :one
 SELECT serial, issuer, kind, subject, card_uuid, cardholder_id, sha256_fingerprint, not_before, not_after, revoked_at, revocation_reason, cert_pem, created_at FROM certificates WHERE serial = ?
 `
@@ -445,7 +492,7 @@ func (q *Queries) GetSSHCertificate(ctx context.Context, serial int64) (SshCerti
 }
 
 const getSession = `-- name: GetSession :one
-SELECT token_hash, subject, expires_at, created_at FROM sessions WHERE token_hash = ?
+SELECT token_hash, subject, expires_at, created_at, role FROM sessions WHERE token_hash = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, tokenHash string) (Session, error) {
@@ -456,6 +503,7 @@ func (q *Queries) GetSession(ctx context.Context, tokenHash string) (Session, er
 		&i.Subject,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.Role,
 	)
 	return i, err
 }
@@ -470,6 +518,24 @@ func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
 	var value string
 	err := row.Scan(&value)
 	return value, err
+}
+
+const getWebAuthnCredential = `-- name: GetWebAuthnCredential :one
+SELECT id, name, subject, credential_json, created_at, last_used_at FROM webauthn_credentials WHERE id = ?
+`
+
+func (q *Queries) GetWebAuthnCredential(ctx context.Context, id string) (WebauthnCredential, error) {
+	row := q.db.QueryRowContext(ctx, getWebAuthnCredential, id)
+	var i WebauthnCredential
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Subject,
+		&i.CredentialJson,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+	)
+	return i, err
 }
 
 const insertACMEAccount = `-- name: InsertACMEAccount :exec
@@ -971,13 +1037,14 @@ func (q *Queries) InsertSSHCertificate(ctx context.Context, arg InsertSSHCertifi
 }
 
 const insertSession = `-- name: InsertSession :exec
-INSERT INTO sessions (token_hash, subject, expires_at, created_at)
-VALUES (?, ?, ?, ?)
+INSERT INTO sessions (token_hash, subject, role, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?)
 `
 
 type InsertSessionParams struct {
 	TokenHash string `json:"token_hash"`
 	Subject   string `json:"subject"`
+	Role      string `json:"role"`
 	ExpiresAt string `json:"expires_at"`
 	CreatedAt string `json:"created_at"`
 }
@@ -987,7 +1054,33 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	_, err := q.db.ExecContext(ctx, insertSession,
 		arg.TokenHash,
 		arg.Subject,
+		arg.Role,
 		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertWebAuthnCredential = `-- name: InsertWebAuthnCredential :exec
+INSERT INTO webauthn_credentials (id, name, subject, credential_json, created_at)
+VALUES (?, ?, ?, ?, ?)
+`
+
+type InsertWebAuthnCredentialParams struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Subject        string `json:"subject"`
+	CredentialJson string `json:"credential_json"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// WebAuthn Credentials
+func (q *Queries) InsertWebAuthnCredential(ctx context.Context, arg InsertWebAuthnCredentialParams) error {
+	_, err := q.db.ExecContext(ctx, insertWebAuthnCredential,
+		arg.ID,
+		arg.Name,
+		arg.Subject,
+		arg.CredentialJson,
 		arg.CreatedAt,
 	)
 	return err
@@ -1385,6 +1478,47 @@ func (q *Queries) ListCertificatesByCard(ctx context.Context, cardUuid string) (
 	return items, nil
 }
 
+const listCertificatesByCardholder = `-- name: ListCertificatesByCardholder :many
+SELECT serial, issuer, kind, subject, card_uuid, cardholder_id, sha256_fingerprint, not_before, not_after, revoked_at, revocation_reason, cert_pem, created_at FROM certificates WHERE cardholder_id = ? ORDER BY created_at DESC
+`
+
+func (q *Queries) ListCertificatesByCardholder(ctx context.Context, cardholderID string) ([]Certificate, error) {
+	rows, err := q.db.QueryContext(ctx, listCertificatesByCardholder, cardholderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Certificate
+	for rows.Next() {
+		var i Certificate
+		if err := rows.Scan(
+			&i.Serial,
+			&i.Issuer,
+			&i.Kind,
+			&i.Subject,
+			&i.CardUuid,
+			&i.CardholderID,
+			&i.Sha256Fingerprint,
+			&i.NotBefore,
+			&i.NotAfter,
+			&i.RevokedAt,
+			&i.RevocationReason,
+			&i.CertPem,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnrollmentTokens = `-- name: ListEnrollmentTokens :many
 SELECT id, token_hash, card_uuid, slots_csv, escrow_9d, issue_cvc, include_facial, include_fingerprints, expires_at, used_at, revoked_at, created_at, issued_at, require_attestation FROM enrollment_tokens ORDER BY created_at DESC
 `
@@ -1682,6 +1816,40 @@ func (q *Queries) ListSSHCertificates(ctx context.Context) ([]SshCertificate, er
 			&i.RevokedAt,
 			&i.CertAuthorized,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebAuthnCredentials = `-- name: ListWebAuthnCredentials :many
+SELECT id, name, subject, credential_json, created_at, last_used_at FROM webauthn_credentials ORDER BY created_at DESC
+`
+
+func (q *Queries) ListWebAuthnCredentials(ctx context.Context) ([]WebauthnCredential, error) {
+	rows, err := q.db.QueryContext(ctx, listWebAuthnCredentials)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WebauthnCredential
+	for rows.Next() {
+		var i WebauthnCredential
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Subject,
+			&i.CredentialJson,
+			&i.CreatedAt,
+			&i.LastUsedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2083,5 +2251,20 @@ func (q *Queries) UpdateCardholderFacial(ctx context.Context, arg UpdateCardhold
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const updateWebAuthnCredential = `-- name: UpdateWebAuthnCredential :exec
+UPDATE webauthn_credentials SET credential_json = ?, last_used_at = ? WHERE id = ?
+`
+
+type UpdateWebAuthnCredentialParams struct {
+	CredentialJson string         `json:"credential_json"`
+	LastUsedAt     sql.NullString `json:"last_used_at"`
+	ID             string         `json:"id"`
+}
+
+func (q *Queries) UpdateWebAuthnCredential(ctx context.Context, arg UpdateWebAuthnCredentialParams) error {
+	_, err := q.db.ExecContext(ctx, updateWebAuthnCredential, arg.CredentialJson, arg.LastUsedAt, arg.ID)
 	return err
 }

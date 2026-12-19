@@ -28,6 +28,8 @@ const (
 	AuditServiceName = "pivpki.v1.AuditService"
 	// SSHServiceName is the fully-qualified name of the SSHService service.
 	SSHServiceName = "pivpki.v1.SSHService"
+	// SelfServiceName is the fully-qualified name of the SelfService service.
+	SelfServiceName = "pivpki.v1.SelfService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -173,6 +175,11 @@ const (
 	// SSHServiceRevokeSSHCertificateProcedure is the procedure name of the SSHService's
 	// RevokeSSHCertificate RPC.
 	SSHServiceRevokeSSHCertificateProcedure = "/pivpki.v1.SSHService/RevokeSSHCertificate"
+	// SelfServiceGetMyProfileProcedure is the procedure name of the SelfService's GetMyProfile RPC.
+	SelfServiceGetMyProfileProcedure = "/pivpki.v1.SelfService/GetMyProfile"
+	// SelfServiceRequestMyRenewalProcedure is the procedure name of the SelfService's RequestMyRenewal
+	// RPC.
+	SelfServiceRequestMyRenewalProcedure = "/pivpki.v1.SelfService/RequestMyRenewal"
 )
 
 var (
@@ -2272,6 +2279,107 @@ func (h sSHServiceHandler) revokeSSHCertificate(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.RevokeSSHCertificate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	selfServiceGetMyProfileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SelfService").Methods().ByName("GetMyProfile"),
+			Procedure:  SelfServiceGetMyProfileProcedure,
+		}
+	})
+	selfServiceRequestMyRenewalSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SelfService").Methods().ByName("RequestMyRenewal"),
+			Procedure:  SelfServiceRequestMyRenewalProcedure,
+		}
+	})
+)
+
+// SelfServiceClient is a client for the pivpki.v1.SelfService service.
+type SelfServiceClient interface {
+	GetMyProfile(context.Context, *v1.Empty) (*v1.SelfProfileResponse, error)
+	RequestMyRenewal(context.Context, *v1.RequestMyRenewalRequest) (*v1.CreateEnrollmentTokenResponse, error)
+}
+
+// NewSelfServiceClient constructs a client for the pivpki.v1.SelfService service. Multiple service
+// clients may share a single connect.Client.
+func NewSelfServiceClient(client *connect.Client) SelfServiceClient {
+	return &selfServiceClient{client: client}
+}
+
+// SelfServiceHandler is an implementation of the pivpki.v1.SelfService service.
+type SelfServiceHandler interface {
+	GetMyProfile(context.Context, *v1.Empty) (*v1.SelfProfileResponse, error)
+	RequestMyRenewal(context.Context, *v1.RequestMyRenewalRequest) (*v1.CreateEnrollmentTokenResponse, error)
+}
+
+// RegisterSelfServiceHandler registers svc as the pivpki.v1.SelfService implementation on server.
+func RegisterSelfServiceHandler(server *connect.Server, svc SelfServiceHandler) {
+	adapter := selfServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: selfServiceGetMyProfileSpec(), Handler: adapter.getMyProfile},
+		connect.Method{Spec: selfServiceRequestMyRenewalSpec(), Handler: adapter.requestMyRenewal},
+	)
+}
+
+// UnimplementedSelfServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedSelfServiceHandler struct{}
+
+func (UnimplementedSelfServiceHandler) GetMyProfile(context.Context, *v1.Empty) (*v1.SelfProfileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SelfService.GetMyProfile is not implemented")
+}
+
+func (UnimplementedSelfServiceHandler) RequestMyRenewal(context.Context, *v1.RequestMyRenewalRequest) (*v1.CreateEnrollmentTokenResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SelfService.RequestMyRenewal is not implemented")
+}
+
+type selfServiceClient struct {
+	client *connect.Client
+}
+
+func (c *selfServiceClient) GetMyProfile(ctx context.Context, req *v1.Empty) (*v1.SelfProfileResponse, error) {
+	var res v1.SelfProfileResponse
+	if err := c.client.CallUnary(ctx, selfServiceGetMyProfileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *selfServiceClient) RequestMyRenewal(ctx context.Context, req *v1.RequestMyRenewalRequest) (*v1.CreateEnrollmentTokenResponse, error) {
+	var res v1.CreateEnrollmentTokenResponse
+	if err := c.client.CallUnary(ctx, selfServiceRequestMyRenewalSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type selfServiceHandler struct{ svc SelfServiceHandler }
+
+func (h selfServiceHandler) getMyProfile(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetMyProfile(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h selfServiceHandler) requestMyRenewal(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RequestMyRenewalRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RequestMyRenewal(ctx, &req)
 	if err != nil {
 		return err
 	}

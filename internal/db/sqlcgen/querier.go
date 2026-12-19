@@ -10,10 +10,12 @@ import (
 
 type Querier interface {
 	CountStats(ctx context.Context, expiringBefore string) (CountStatsRow, error)
+	CountWebAuthnCredentials(ctx context.Context) (int64, error)
 	DeleteCard(ctx context.Context, cardUuid string) error
 	DeleteCardholder(ctx context.Context, id string) error
 	DeleteExpiredSessions(ctx context.Context, expiresAt string) error
 	DeleteSession(ctx context.Context, tokenHash string) error
+	DeleteWebAuthnCredential(ctx context.Context, id string) error
 	GetACMEAccount(ctx context.Context, id string) (AcmeAccount, error)
 	GetACMEAccountByThumbprint(ctx context.Context, jwkThumbprint string) (AcmeAccount, error)
 	GetACMEAuthorization(ctx context.Context, id string) (AcmeAuthorization, error)
@@ -23,6 +25,7 @@ type Querier interface {
 	GetAuthority(ctx context.Context, name string) (Authority, error)
 	GetCard(ctx context.Context, cardUuid string) (Card, error)
 	GetCardholder(ctx context.Context, id string) (Cardholder, error)
+	GetCardholderByEmail(ctx context.Context, lower string) (Cardholder, error)
 	GetCertificate(ctx context.Context, serial string) (Certificate, error)
 	GetCertificateByFingerprint(ctx context.Context, sha256Fingerprint string) (Certificate, error)
 	GetEnrollmentTokenByHash(ctx context.Context, tokenHash string) (EnrollmentToken, error)
@@ -33,6 +36,7 @@ type Querier interface {
 	GetSession(ctx context.Context, tokenHash string) (Session, error)
 	// Settings
 	GetSetting(ctx context.Context, key string) (string, error)
+	GetWebAuthnCredential(ctx context.Context, id string) (WebauthnCredential, error)
 	// ACME Accounts
 	InsertACMEAccount(ctx context.Context, arg InsertACMEAccountParams) error
 	// ACME Authorizations
@@ -65,6 +69,8 @@ type Querier interface {
 	InsertSSHCertificate(ctx context.Context, arg InsertSSHCertificateParams) (SshCertificate, error)
 	// Sessions
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
+	// WebAuthn Credentials
+	InsertWebAuthnCredential(ctx context.Context, arg InsertWebAuthnCredentialParams) error
 	ListACMEEABKeys(ctx context.Context) ([]AcmeEabKey, error)
 	// ACME Store Visibility
 	ListACMEStoreByKind(ctx context.Context, kind string) ([]ListACMEStoreByKindRow, error)
@@ -76,6 +82,7 @@ type Querier interface {
 	ListCardsByCardholder(ctx context.Context, cardholderID string) ([]Card, error)
 	ListCertificates(ctx context.Context) ([]Certificate, error)
 	ListCertificatesByCard(ctx context.Context, cardUuid string) ([]Certificate, error)
+	ListCertificatesByCardholder(ctx context.Context, cardholderID string) ([]Certificate, error)
 	ListEnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error)
 	ListEscrowedKeys(ctx context.Context) ([]EscrowedKey, error)
 	ListEscrowedKeysByCardholder(ctx context.Context, cardholderID string) ([]EscrowedKey, error)
@@ -84,6 +91,7 @@ type Querier interface {
 	ListRevokedSSHCertificates(ctx context.Context) ([]SshCertificate, error)
 	ListSSHAuthorities(ctx context.Context) ([]SshAuthority, error)
 	ListSSHCertificates(ctx context.Context) ([]SshCertificate, error)
+	ListWebAuthnCredentials(ctx context.Context) ([]WebauthnCredential, error)
 	MarkACMEEABKeyUsed(ctx context.Context, arg MarkACMEEABKeyUsedParams) (int64, error)
 	MarkEnrollmentTokenIssued(ctx context.Context, arg MarkEnrollmentTokenIssuedParams) (int64, error)
 	MarkEnrollmentTokenUsed(ctx context.Context, arg MarkEnrollmentTokenUsedParams) error
@@ -107,6 +115,7 @@ type Querier interface {
 	UpdateCardStatus(ctx context.Context, arg UpdateCardStatusParams) error
 	UpdateCardholder(ctx context.Context, arg UpdateCardholderParams) error
 	UpdateCardholderFacial(ctx context.Context, arg UpdateCardholderFacialParams) error
+	UpdateWebAuthnCredential(ctx context.Context, arg UpdateWebAuthnCredentialParams) error
 }
 
 var _ Querier = (*Queries)(nil)

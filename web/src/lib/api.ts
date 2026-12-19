@@ -8,7 +8,8 @@ import {
 	EnrollmentService,
 	CertificateService,
 	AuditService,
-	SSHService
+	SSHService,
+	SelfService
 } from './gen/pivpki/v1/pki_pb';
 
 const transport = createConnectTransport({
@@ -24,6 +25,7 @@ export const enrollmentApi = createClient(EnrollmentService, transport);
 export const certApi = createClient(CertificateService, transport);
 export const auditApi = createClient(AuditService, transport);
 export const sshApi = createClient(SSHService, transport);
+export const selfApi = createClient(SelfService, transport);
 
 export function errMsg(e: unknown): string {
 	if (e instanceof ConnectError) return e.rawMessage || e.message;

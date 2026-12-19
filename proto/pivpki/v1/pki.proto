@@ -28,6 +28,8 @@ message AuthStatusResponse {
   bool pki_unlocked = 5;
   bool oidc_enabled = 6;
   string oidc_display_name = 7;
+  string role = 8;
+  bool webauthn_enabled = 9;
 }
 
 message SetupRequest {
@@ -678,4 +680,24 @@ message ListSSHCertificatesResponse {
 message RevokeSSHCertificateRequest {
   int64 serial = 1 [(buf.validate.field).int64.gt = 0];
 }
+
+// ---------------------------------------------------------------------------
+// SelfService (cardholder self-service portal)
+// ---------------------------------------------------------------------------
+service SelfService {
+  rpc GetMyProfile(Empty) returns (SelfProfileResponse);
+  rpc RequestMyRenewal(RequestMyRenewalRequest) returns (CreateEnrollmentTokenResponse);
+}
+
+message SelfProfileResponse {
+  Cardholder cardholder = 1;
+  repeated Card cards = 2;
+  repeated Certificate certificates = 3;
+}
+
+message RequestMyRenewalRequest {
+  string card_uuid = 1 [(buf.validate.field).string.min_len = 1];
+  repeated string slots = 2; // defaults to ["9A","9C","9D","9E"]
+}
+
 

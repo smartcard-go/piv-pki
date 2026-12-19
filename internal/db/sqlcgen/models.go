@@ -191,6 +191,7 @@ type Session struct {
 	Subject   string `json:"subject"`
 	ExpiresAt string `json:"expires_at"`
 	CreatedAt string `json:"created_at"`
+	Role      string `json:"role"`
 }
 
 type Setting struct {
@@ -220,4 +221,13 @@ type SshCertificate struct {
 	RevokedAt      sql.NullString `json:"revoked_at"`
 	CertAuthorized string         `json:"cert_authorized"`
 	CreatedAt      string         `json:"created_at"`
+}
+
+type WebauthnCredential struct {
+	ID             string         `json:"id"`
+	Name           string         `json:"name"`
+	Subject        string         `json:"subject"`
+	CredentialJson string         `json:"credential_json"`
+	CreatedAt      string         `json:"created_at"`
+	LastUsedAt     sql.NullString `json:"last_used_at"`
 }

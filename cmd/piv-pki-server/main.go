@@ -27,6 +27,7 @@ import (
 	clikitcfg "github.com/smartcard-go/clikit/config"
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/smartcard-go/piv-pki/internal/acme"
 	"github.com/smartcard-go/piv-pki/internal/api"
@@ -36,6 +37,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/est"
 	"github.com/smartcard-go/piv-pki/internal/public"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 	"github.com/smartcard-go/piv-pki/internal/workflow"
 	"github.com/smartcard-go/piv-pki/web"
@@ -49,6 +51,9 @@ type serverConfig struct {
 	dbPath            string
 	listenAddr        string
 	publicAddr        string
+	metricsAddr       string
+	otelEndpoint      string
+	otelInsecure      bool
 	tlsCert           string
 	tlsKey            string
 	passphraseFile    string
@@ -60,6 +65,10 @@ type serverConfig struct {
 	oidcClientSecret  string
 	oidcRedirectURL   string
 	oidcAllowEmails   string
+	oidcAllowGroups   string
+	oidcAdminGroups   string
+	oidcGroupsClaim   string
+	oidcSelfService   bool
 	oidcDisplayName   string
 	corsOrigins       string
 	reflect           bool
@@ -139,6 +148,9 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.dbPath, "db", "./piv-pki.db", "SQLite database path")
 	pf.StringVar(&cfg.listenAddr, "listen", "127.0.0.1:8443", "Admin API and web UI listen address")
 	pf.StringVar(&cfg.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
+	pf.StringVar(&cfg.metricsAddr, "metrics-listen", "", "Prometheus /metrics HTTP listen address (e.g. 127.0.0.1:9090; empty to disable)")
+	pf.StringVar(&cfg.otelEndpoint, "otel-endpoint", "", "OpenTelemetry OTLP gRPC endpoint (e.g. 127.0.0.1:4317; or set OTEL_EXPORTER_OTLP_ENDPOINT)")
+	pf.BoolVar(&cfg.otelInsecure, "otel-insecure", false, "Use plaintext gRPC for OpenTelemetry OTLP exporter")
 	pf.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
 	pf.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
 	pf.StringVar(&cfg.passphraseFile, "passphrase-file", "", "File containing CA key passphrase for unattended unlock")
@@ -149,7 +161,11 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.oidcClientID, "oidc-client-id", "", "OpenID Connect client ID")
 	pf.StringVar(&cfg.oidcClientSecret, "oidc-client-secret", "", "OpenID Connect client secret (or set PIV_PKI_OIDC_CLIENT_SECRET env var)")
 	pf.StringVar(&cfg.oidcRedirectURL, "oidc-redirect-url", "", "OpenID Connect callback URL (defaults to <scheme>://<host>/auth/oidc/callback)")
-	pf.StringVar(&cfg.oidcAllowEmails, "oidc-allow-emails", "", "Comma-separated allowed OIDC emails or subject IDs (empty = any authenticated user)")
+	pf.StringVar(&cfg.oidcAllowEmails, "oidc-allow-emails", "", "Comma-separated allowed OIDC admin emails or subject IDs")
+	pf.StringVar(&cfg.oidcAllowGroups, "oidc-allow-groups", "", "Comma-separated allowed OIDC groups")
+	pf.StringVar(&cfg.oidcAdminGroups, "oidc-admin-groups", "", "Comma-separated OIDC groups granted administrator role (others get cardholder role if --oidc-self-service)")
+	pf.StringVar(&cfg.oidcGroupsClaim, "oidc-groups-claim", "groups", "OIDC ID token claim name containing user groups")
+	pf.BoolVar(&cfg.oidcSelfService, "oidc-self-service", false, "Allow non-admin OIDC users to sign in with the cardholder self-service role")
 	pf.StringVar(&cfg.oidcDisplayName, "oidc-display-name", "Single Sign-On (OIDC)", "Label shown on the OIDC sign-in button")
 	pf.StringVar(&cfg.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
 	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
@@ -193,12 +209,17 @@ func newRootCmd() *cobra.Command {
 			s.Row("DB", cfg.dbPath)
 			s.Row("Listen", cmpOr(cfg.listenAddr, "(disabled)"))
 			s.Row("Public listen", cmpOr(cfg.publicAddr, "(disabled)"))
+			s.Row("Metrics listen", cmpOr(cfg.metricsAddr, "(disabled)"))
+			s.Row("OTel OTLP endpoint", cmpOr(cfg.otelEndpoint, "(disabled)"))
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
 			s.Row("OIDC issuer", cmpOr(cfg.oidcIssuer, "(disabled)"))
 			if cfg.oidcIssuer != "" {
 				s.Row("OIDC client ID", cfg.oidcClientID)
 				s.Row("OIDC redirect URL", cmpOr(cfg.oidcRedirectURL, "(auto)"))
 				s.Row("OIDC allow emails", cmpOr(cfg.oidcAllowEmails, "(any)"))
+				s.Row("OIDC allow groups", cmpOr(cfg.oidcAllowGroups, "(any)"))
+				s.Row("OIDC admin groups", cmpOr(cfg.oidcAdminGroups, "(none)"))
+				s.Row("OIDC self-service", strconv.FormatBool(cfg.oidcSelfService))
 				s.Row("OIDC display name", cfg.oidcDisplayName)
 			}
 			s.Row("Tailscale tsnet", cmpOr(cfg.tsnetHostname, "(disabled)"))
@@ -249,6 +270,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 			"db":                 "./piv-pki.db",
 			"listen":             "127.0.0.1:8443",
 			"public-listen":      ":8080",
+			"oidc-groups-claim":  "groups",
 			"oidc-display-name":  "Single Sign-On (OIDC)",
 			"acme-require-eab":   true,
 			"acme-validity-days": 90,
@@ -271,6 +293,9 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.dbPath = v.GetString("db")
 	c.listenAddr = v.GetString("listen")
 	c.publicAddr = v.GetString("public-listen")
+	c.metricsAddr = v.GetString("metrics-listen")
+	c.otelEndpoint = v.GetString("otel-endpoint")
+	c.otelInsecure = v.GetBool("otel-insecure")
 	c.tlsCert = v.GetString("tls-cert")
 	c.tlsKey = v.GetString("tls-key")
 	c.passphraseFile = v.GetString("passphrase-file")
@@ -286,6 +311,10 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	}
 	c.oidcRedirectURL = v.GetString("oidc-redirect-url")
 	c.oidcAllowEmails = v.GetString("oidc-allow-emails")
+	c.oidcAllowGroups = v.GetString("oidc-allow-groups")
+	c.oidcAdminGroups = v.GetString("oidc-admin-groups")
+	c.oidcGroupsClaim = v.GetString("oidc-groups-claim")
+	c.oidcSelfService = v.GetBool("oidc-self-service")
 	c.oidcDisplayName = v.GetString("oidc-display-name")
 	c.corsOrigins = v.GetString("cors-origins")
 	c.reflect = v.GetBool("reflect")
@@ -339,6 +368,16 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	telProv, err := initTelemetry(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = telProv.Shutdown(shutCtx)
+	}()
+
 	sqldb, err := db.Open(ctx, cfg.dbPath)
 	if err != nil {
 		return err
@@ -350,6 +389,10 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		return err
 	}
 	defer engine.Close()
+
+	if reg, regErr := registerPKIStateMetrics(engine); regErr == nil {
+		defer func() { _ = reg.Unregister() }()
+	}
 
 	authMgr := auth.New(engine.Queries(), auth.Options{
 		MTLSHeader:     cfg.mtlsHeader,
@@ -396,14 +439,17 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 			return err
 		}
 	}
+	webauthnHandler := initWebAuthnHandler(engine, authMgr)
+	cliLoginHandler := initCLILoginHandler(engine, authMgr)
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler, oidcHandler)
-	errCh := make(chan error, 3)
+	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler, oidcHandler, webauthnHandler, cliLoginHandler)
+	errCh := make(chan error, 4)
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 	}
 	tsHTTP := serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	pubSrv := servePublicHTTP(ctx, cfg, engine, log, errCh)
+	metricsSrv := serveMetricsHTTP(ctx, cfg, telProv, log, errCh)
 
 	select {
 	case <-ctx.Done():
@@ -415,16 +461,56 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if cfg.listenAddr != "" {
-		_ = adminSrv.Shutdown(shutCtx)
-	}
-	if tsHTTP != nil {
-		_ = tsHTTP.Shutdown(shutCtx)
-	}
-	if pubSrv != nil {
-		_ = pubSrv.Shutdown(shutCtx)
-	}
+	shutdownServers(shutCtx, cfg.listenAddr != "", adminSrv, tsHTTP, pubSrv, metricsSrv)
 	return nil
+}
+
+func shutdownServers(ctx context.Context, hasAdmin bool, adminSrv, tsHTTP, pubSrv, metricsSrv *http.Server) {
+	if hasAdmin && adminSrv != nil {
+		_ = adminSrv.Shutdown(ctx)
+	}
+	for _, s := range []*http.Server{tsHTTP, pubSrv, metricsSrv} {
+		if s != nil {
+			_ = s.Shutdown(ctx)
+		}
+	}
+}
+
+func initTelemetry(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*telemetry.Provider, error) {
+	p, err := telemetry.Init(ctx, telemetry.Config{
+		ServiceName:    "piv-pki-server",
+		ServiceVersion: version,
+		OTLPEndpoint:   cfg.otelEndpoint,
+		OTLPInsecure:   cfg.otelInsecure,
+		Prometheus:     cfg.metricsAddr != "",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init telemetry: %w", err)
+	}
+	if cfg.otelEndpoint != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || cfg.metricsAddr != "" {
+		log.InfoContext(ctx, "OpenTelemetry initialized", "otlp_endpoint", cmpOr(cfg.otelEndpoint, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")), "prometheus", cfg.metricsAddr != "")
+	}
+	return p, nil
+}
+
+func registerPKIStateMetrics(engine *ca.Engine) (interface{ Unregister() error }, error) {
+	return telemetry.RegisterPKIStateMetrics(func(ctx context.Context) (telemetry.PKIStateSnapshot, error) {
+		d, err := engine.GetDashboard(ctx)
+		if err != nil {
+			return telemetry.PKIStateSnapshot{}, err
+		}
+		return telemetry.PKIStateSnapshot{
+			Unlocked:     d.Unlocked,
+			Authorities:  d.Counts.AuthoritiesCount,
+			Cardholders:  d.Counts.CardholdersCount,
+			Cards:        d.Counts.CardsCount,
+			ActiveCards:  d.Counts.ActiveCardsCount,
+			Certificates: d.Counts.CertificatesCount,
+			RevokedCerts: d.Counts.RevokedCount,
+			ExpiringSoon: d.Counts.ExpiringSoonCount,
+			EscrowedKeys: d.Counts.EscrowedKeysCount,
+		}, nil
+	})
 }
 
 func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, tsFQDN string, log *slog.Logger) (http.Handler, error) {
@@ -449,20 +535,25 @@ func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 }
 
 func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) (*auth.OIDCHandler, error) {
-	h, err := auth.NewOIDCHandler(ctx, authMgr, auth.OIDCConfig{
+	h, err := auth.NewOIDCHandler(ctx, authMgr, &auth.OIDCConfig{
 		IssuerURL:    cfg.oidcIssuer,
 		ClientID:     cfg.oidcClientID,
 		ClientSecret: cfg.oidcClientSecret,
 		RedirectURL:  cfg.oidcRedirectURL,
 		AllowEmails:  splitCSV(cfg.oidcAllowEmails),
+		AllowGroups:  splitCSV(cfg.oidcAllowGroups),
+		AdminGroups:  splitCSV(cfg.oidcAdminGroups),
+		GroupsClaim:  cfg.oidcGroupsClaim,
+		SelfService:  cfg.oidcSelfService,
 		DisplayName:  cfg.oidcDisplayName,
-		OnLogin: func(loginCtx context.Context, subject string) {
+		OnLogin: func(loginCtx context.Context, subject, role string) {
+			telemetry.RecordAuthEvent(loginCtx, "oidc", "success")
 			_ = engine.Queries().InsertAuditLog(loginCtx, sqlcgen.InsertAuditLogParams{
 				Actor:      subject,
 				Action:     "auth.login_oidc",
 				TargetType: "session",
 				TargetID:   subject,
-				Detail:     cfg.oidcIssuer,
+				Detail:     fmt.Sprintf("role=%s issuer=%s", role, cfg.oidcIssuer),
 				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 			})
 		},
@@ -470,8 +561,41 @@ func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	if err != nil {
 		return nil, fmt.Errorf("init OIDC: %w", err)
 	}
-	log.InfoContext(ctx, "OpenID Connect login enabled", "issuer", cfg.oidcIssuer, "display_name", h.DisplayName())
+	log.InfoContext(ctx, "OpenID Connect login enabled", "issuer", cfg.oidcIssuer, "display_name", h.DisplayName(), "self_service", cfg.oidcSelfService)
 	return h, nil
+}
+
+func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.WebAuthnHandler {
+	return auth.NewWebAuthnHandler(engine.Queries(), authMgr, auth.WebAuthnConfig{
+		RPDisplayName: "piv-pki",
+		OnAudit: func(ctx context.Context, actor, action, targetID, detail string) {
+			if action == "auth.login_webauthn" {
+				telemetry.RecordAuthEvent(ctx, "webauthn", "success")
+			}
+			_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+				Actor:      actor,
+				Action:     action,
+				TargetType: "webauthn",
+				TargetID:   targetID,
+				Detail:     detail,
+				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+			})
+		},
+	})
+}
+
+func initCLILoginHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.CLILoginHandler {
+	return auth.NewCLILoginHandler(authMgr, func(ctx context.Context, actor, tokenID, tokenName string) {
+		telemetry.RecordAuthEvent(ctx, "cli_login", "success")
+		_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+			Actor:      actor,
+			Action:     "auth.cli_login",
+			TargetType: "api_token",
+			TargetID:   tokenID,
+			Detail:     tokenName,
+			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+		})
+	})
 }
 
 func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, cfg *serverConfig, log *slog.Logger, errCh chan<- error) *http.Server {
@@ -498,13 +622,33 @@ func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	}
 	srv := &http.Server{
 		Addr:              cfg.publicAddr,
-		Handler:           public.NewHandler(engine),
+		Handler:           otelhttp.NewHandler(public.NewHandler(engine), "piv-pki-public"),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
 		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("public server: %w", err)
+		}
+	}()
+	return srv
+}
+
+func serveMetricsHTTP(ctx context.Context, cfg *serverConfig, telProv *telemetry.Provider, log *slog.Logger, errCh chan<- error) *http.Server {
+	if cfg.metricsAddr == "" || telProv == nil || telProv.MetricsHandler() == nil {
+		return nil
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", telProv.MetricsHandler())
+	srv := &http.Server{
+		Addr:              cfg.metricsAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.InfoContext(ctx, "Prometheus metrics server listening", "addr", cfg.metricsAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("metrics server: %w", err)
 		}
 	}()
 	return srv
@@ -593,13 +737,14 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiOpts := api.Options{
-		Reflect:     cfg.reflect,
-		CORSOrigins: splitCSV(cfg.corsOrigins),
-		RateLimit:   true,
+		Reflect:                cfg.reflect,
+		CORSOrigins:            splitCSV(cfg.corsOrigins),
+		RateLimit:              true,
+		HasWebAuthnCredentials: webauthnHandler.HasCredentials,
 	}
 	if oidcHandler != nil {
 		apiOpts.OIDCEnabled = true
@@ -607,20 +752,26 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 	}
 	apiSrv := api.New(engine, authMgr, apiOpts)
 	handler := apiSrv.Mount(mux)
-	if acmeHandler != nil || estHandler != nil || oidcHandler != nil {
-		outer := http.NewServeMux()
-		if acmeHandler != nil {
-			outer.Handle("/acme/", acmeHandler)
-		}
-		if estHandler != nil {
-			outer.Handle("/.well-known/est/", estHandler)
-		}
-		if oidcHandler != nil {
-			outer.Handle("/auth/oidc/", oidcHandler)
-		}
-		outer.Handle("/", handler)
-		handler = outer
+
+	outer := http.NewServeMux()
+	if acmeHandler != nil {
+		outer.Handle("/acme/", acmeHandler)
 	}
+	if estHandler != nil {
+		outer.Handle("/.well-known/est/", estHandler)
+	}
+	if oidcHandler != nil {
+		outer.Handle("/auth/oidc/", oidcHandler)
+	}
+	if webauthnHandler != nil {
+		outer.Handle("/auth/webauthn/", webauthnHandler)
+	}
+	if cliLoginHandler != nil {
+		outer.Handle("/auth/cli/", cliLoginHandler)
+	}
+	outer.Handle("/", handler)
+	handler = otelhttp.NewHandler(outer, "piv-pki-admin")
+
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true)

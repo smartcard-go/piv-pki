@@ -30,16 +30,27 @@ type ctxKey struct{}
 
 type reqAuth struct {
 	subject       string
+	role          string
 	authenticated bool
 	sessionCookie string
 	secure        bool
 	clientIP      string
 }
 
-// WithAuthForTest attaches an authenticated subject to ctx for in-process testing.
+// WithAuthForTest attaches an authenticated admin subject to ctx for in-process testing.
 func WithAuthForTest(ctx context.Context, subject string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, reqAuth{
 		subject:       subject,
+		role:          auth.RoleAdmin,
+		authenticated: subject != "",
+	})
+}
+
+// WithCardholderAuthForTest attaches an authenticated cardholder subject to ctx for in-process testing.
+func WithCardholderAuthForTest(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, ctxKey{}, reqAuth{
+		subject:       subject,
+		role:          auth.RoleCardholder,
 		authenticated: subject != "",
 	})
 }
@@ -62,6 +73,11 @@ var unauthenticatedProcedures = map[string]bool{
 	pivpkiv1connect.EnrollmentServiceCompleteEnrollmentProcedure: true,
 }
 
+var cardholderProcedures = map[string]bool{
+	pivpkiv1connect.SelfServiceGetMyProfileProcedure:     true,
+	pivpkiv1connect.SelfServiceRequestMyRenewalProcedure: true,
+}
+
 var rateLimitedProcedures = map[string]bool{
 	pivpkiv1connect.AuthServiceSetupProcedure:                    true,
 	pivpkiv1connect.AuthServiceLoginProcedure:                    true,
@@ -80,15 +96,17 @@ var allServices = []string{
 	pivpkiv1connect.CertificateServiceName,
 	pivpkiv1connect.AuditServiceName,
 	pivpkiv1connect.SSHServiceName,
+	pivpkiv1connect.SelfServiceName,
 }
 
 // Options configures optional ConnectRPC server features.
 type Options struct {
-	Reflect         bool     // enable gRPC server reflection (v1 + v1alpha)
-	CORSOrigins     []string // allowed cross-origin browser origins; empty = same-origin only
-	RateLimit       bool     // enable per-IP rate limiting on auth and enrollment RPCs
-	OIDCEnabled     bool     // advertise OpenID Connect browser login in AuthService.Status
-	OIDCDisplayName string   // button label for OIDC login
+	Reflect                bool                       // enable gRPC server reflection (v1 + v1alpha)
+	CORSOrigins            []string                   // allowed cross-origin browser origins; empty = same-origin only
+	RateLimit              bool                       // enable per-IP rate limiting on auth and enrollment RPCs
+	OIDCEnabled            bool                       // advertise OpenID Connect browser login in AuthService.Status
+	OIDCDisplayName        string                     // button label for OIDC login
+	HasWebAuthnCredentials func(context.Context) bool // reports whether passkey login should be advertised
 }
 
 type ipLimiter struct {
@@ -167,6 +185,7 @@ func (s *Server) ConnectServer() *connect.Server {
 	pivpkiv1connect.RegisterCertificateServiceHandler(cs, s)
 	pivpkiv1connect.RegisterAuditServiceHandler(cs, s)
 	pivpkiv1connect.RegisterSSHServiceHandler(cs, s)
+	pivpkiv1connect.RegisterSelfServiceHandler(cs, s)
 
 	grpchealth.Register(cs, grpchealth.NewStaticChecker(allServices...))
 	if s.opts.Reflect {
@@ -201,8 +220,9 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 		if c, err := r.Cookie(auth.SessionCookieName); err == nil {
 			ra.sessionCookie = c.Value
 		}
-		if subj, ok := s.auth.Authenticate(r.Context(), r); ok {
+		if subj, role, ok := s.auth.AuthenticateWithRole(r.Context(), r); ok {
 			ra.subject = subj
+			ra.role = role
 			ra.authenticated = true
 		}
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ra)))
@@ -251,8 +271,12 @@ func (*Server) authInterceptor(next connect.ServerFunc) connect.ServerFunc {
 		if isPublicProcedure(spec.Procedure) {
 			return next(ctx, spec, stream)
 		}
-		if !authFromCtx(ctx).authenticated {
+		ra := authFromCtx(ctx)
+		if !ra.authenticated {
 			return connect.NewError(connect.CodeUnauthenticated, "authentication required")
+		}
+		if ra.role != auth.RoleAdmin && !cardholderProcedures[spec.Procedure] {
+			return connect.NewError(connect.CodePermissionDenied, "administrator privileges required")
 		}
 		return next(ctx, spec, stream)
 	}

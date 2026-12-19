@@ -11,13 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/crypto/ocsp"
 
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
 // RotateOCSPResponder generates a fresh delegated OCSP responder certificate
@@ -153,7 +156,7 @@ func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta 
 	if delta {
 		baseNull = sql.NullInt64{Int64: baseNum, Valid: true}
 	}
-	return e.q.InsertCRL(ctx, sqlcgen.InsertCRLParams{
+	if err := e.q.InsertCRL(ctx, sqlcgen.InsertCRLParams{
 		Issuer:        la.row.Name,
 		CrlNumber:     nextNum,
 		IsDelta:       boolInt(delta),
@@ -162,7 +165,11 @@ func (e *Engine) buildCRLLocked(ctx context.Context, la *loadedAuthority, delta 
 		ThisUpdate:    now.Format(time.RFC3339),
 		NextUpdate:    now.Add(validFor).Format(time.RFC3339),
 		CreatedAt:     now.Format(time.RFC3339),
-	})
+	}); err != nil {
+		return err
+	}
+	telemetry.RecordCRLGenerated(ctx, la.row.Name, delta)
+	return nil
 }
 
 // LatestCRL returns the latest full or delta CRL for issuerName.
@@ -184,13 +191,19 @@ func (e *Engine) ListCRLs(ctx context.Context) ([]sqlcgen.Crl, error) {
 
 // AnswerOCSP handles a DER-encoded RFC 6960 OCSP request and returns a DER-encoded response.
 func (e *Engine) AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error) {
+	start := time.Now()
+	ctx, span := telemetry.StartSpan(ctx, "ca.answer_ocsp")
+	defer span.End()
+
 	req, err := ocsp.ParseRequest(reqDER)
 	if err != nil {
-		return ocsp.MalformedRequestErrorResponse, nil //nolint:nilerr // RFC 6960 returns malformedRequest as an OCSP response body
+		telemetry.RecordOCSPRequest(ctx, "malformed", time.Since(start))
+		return ocsp.MalformedRequestErrorResponse, nil
 	}
 	e.mu.RLock()
 	if !e.unlocked || e.cfg == nil {
 		e.mu.RUnlock()
+		telemetry.RecordOCSPRequest(ctx, "try_later", time.Since(start))
 		return ocsp.TryLaterErrorResponse, nil
 	}
 	var issLA, respLA *loadedAuthority
@@ -207,6 +220,7 @@ func (e *Engine) AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error) 
 	}
 	e.mu.RUnlock()
 	if issLA == nil || respLA == nil || respLA.signer == nil || respLA.cert == nil {
+		telemetry.RecordOCSPRequest(ctx, "unauthorized", time.Since(start))
 		return ocsp.UnauthorizedErrorResponse, nil
 	}
 
@@ -219,25 +233,35 @@ func (e *Engine) AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error) 
 	}
 	serial := pki.SerialHex(req.SerialNumber)
 	rec, err := e.q.GetCertificate(ctx, serial)
+	statusLabel := "good"
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		tmpl.Status = ocsp.Unknown
+		statusLabel = "unknown"
 	case err != nil:
-		return ocsp.InternalErrorErrorResponse, nil //nolint:nilerr // RFC 6960 returns internalError as an OCSP response body
+		telemetry.RecordOCSPRequest(ctx, "error", time.Since(start))
+		return ocsp.InternalErrorErrorResponse, nil
 	case rec.Issuer != issLA.row.Name:
 		tmpl.Status = ocsp.Unknown
+		statusLabel = "unknown"
 	case rec.RevokedAt.Valid:
 		tmpl.Status = ocsp.Revoked
 		tmpl.RevokedAt, _ = time.Parse(time.RFC3339, rec.RevokedAt.String)
 		tmpl.RevocationReason = int(rec.RevocationReason.Int64)
+		statusLabel = "revoked"
 	default:
 		tmpl.Status = ocsp.Good
 	}
+	span.SetAttributes(attribute.String("ocsp.status", statusLabel), attribute.String("cert.issuer", issLA.row.Name))
+	telemetry.RecordOCSPRequest(ctx, statusLabel, time.Since(start))
 	return ocsp.CreateResponse(issLA.cert, respLA.cert, tmpl, respLA.signer)
 }
 
 // RevokeCertificate revokes a single certificate by serial and updates the delta & full CRL.
 func (e *Engine) RevokeCertificate(ctx context.Context, serial string, reason int32, actor string) (sqlcgen.Certificate, error) {
+	ctx, span := telemetry.StartSpan(ctx, "ca.revoke_certificate", attribute.String("cert.serial", serial))
+	defer span.End()
+
 	serial = strings.ToUpper(strings.TrimSpace(serial))
 	rec, err := e.q.GetCertificate(ctx, serial)
 	if err != nil {
@@ -259,6 +283,7 @@ func (e *Engine) RevokeCertificate(ctx context.Context, serial string, reason in
 		}
 	}
 	e.mu.Unlock()
+	telemetry.RecordCertRevoked(ctx, strconv.Itoa(int(reason)))
 	e.audit(ctx, actor, "cert.revoke", "certificate", serial, fmt.Sprintf("reason=%d", reason))
 	return e.q.GetCertificate(ctx, serial)
 }

@@ -21,6 +21,7 @@ import (
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/keystore"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
 const (
@@ -389,7 +390,7 @@ func (e *Engine) storeAuthorityLocked(ctx context.Context, name string, role pki
 
 func (e *Engine) recordCertificateLocked(ctx context.Context, cert *x509.Certificate, issuer, kind, cardUUID, cardholderID string) error {
 	sum := sha256.Sum256(cert.Raw)
-	return e.q.InsertCertificate(ctx, sqlcgen.InsertCertificateParams{
+	if err := e.q.InsertCertificate(ctx, sqlcgen.InsertCertificateParams{
 		Serial:            pki.SerialHex(cert.SerialNumber),
 		Issuer:            issuer,
 		Kind:              kind,
@@ -401,7 +402,20 @@ func (e *Engine) recordCertificateLocked(ctx context.Context, cert *x509.Certifi
 		NotAfter:          cert.NotAfter.UTC().Format(time.RFC3339),
 		CertPem:           encodeCertPEM(cert.Raw),
 		CreatedAt:         e.now().Format(time.RFC3339),
-	})
+	}); err != nil {
+		return err
+	}
+	source := "ca"
+	switch {
+	case cardUUID != "":
+		source = "piv"
+	case kind == "acme":
+		source = "acme"
+	case kind == "est":
+		source = "est"
+	}
+	telemetry.RecordCertIssued(ctx, kind, cert.PublicKeyAlgorithm.String(), source, 0)
+	return nil
 }
 
 func authorityInsertParams(r *sqlcgen.Authority) sqlcgen.InsertAuthorityParams {

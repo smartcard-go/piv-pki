@@ -28,9 +28,13 @@ type OIDCConfig struct {
 	ClientSecret string
 	RedirectURL  string
 	AllowEmails  []string
+	AllowGroups  []string
+	AdminGroups  []string
+	GroupsClaim  string
+	SelfService  bool
 	DisplayName  string
 	HTTPClient   *http.Client
-	OnLogin      func(ctx context.Context, subject string)
+	OnLogin      func(ctx context.Context, subject, role string)
 }
 
 type oidcTx struct {
@@ -38,6 +42,7 @@ type oidcTx struct {
 	nonce       string
 	verifier    string
 	redirectURL string
+	nextURL     string
 	expiresAt   time.Time
 }
 
@@ -50,10 +55,14 @@ type OIDCHandler struct {
 	clientSec   string
 	redirectURL string
 	displayName string
+	groupsClaim string
+	selfService bool
 	verifier    *oidc.IDTokenVerifier
-	allowed     map[string]bool
+	allowEmails map[string]bool
+	allowGroups map[string]bool
+	adminGroups map[string]bool
 	httpClient  *http.Client
-	onLogin     func(ctx context.Context, subject string)
+	onLogin     func(ctx context.Context, subject, role string)
 	mux         *http.ServeMux
 
 	mu  sync.Mutex
@@ -62,7 +71,7 @@ type OIDCHandler struct {
 
 // NewOIDCHandler performs OIDC discovery against cfg.IssuerURL and builds an
 // HTTP handler for /auth/oidc/login and /auth/oidc/callback.
-func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg OIDCConfig) (*OIDCHandler, error) {
+func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg *OIDCConfig) (*OIDCHandler, error) {
 	issuer := strings.TrimSpace(cfg.IssuerURL)
 	clientID := strings.TrimSpace(cfg.ClientID)
 	if issuer == "" {
@@ -78,15 +87,13 @@ func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg OIDCConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery (%s): %w", issuer, err)
 	}
-	allowed := make(map[string]bool, len(cfg.AllowEmails))
-	for _, e := range cfg.AllowEmails {
-		if norm := strings.ToLower(strings.TrimSpace(e)); norm != "" {
-			allowed[norm] = true
-		}
-	}
 	display := strings.TrimSpace(cfg.DisplayName)
 	if display == "" {
 		display = "Single Sign-On (OIDC)"
+	}
+	groupsClaim := strings.TrimSpace(cfg.GroupsClaim)
+	if groupsClaim == "" {
+		groupsClaim = "groups"
 	}
 
 	h := &OIDCHandler{
@@ -96,8 +103,12 @@ func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg OIDCConfig) 
 		clientSec:   cfg.ClientSecret,
 		redirectURL: strings.TrimSpace(cfg.RedirectURL),
 		displayName: display,
+		groupsClaim: groupsClaim,
+		selfService: cfg.SelfService,
 		verifier:    provider.Verifier(&oidc.Config{ClientID: clientID}),
-		allowed:     allowed,
+		allowEmails: normalizeSet(cfg.AllowEmails),
+		allowGroups: normalizeSet(cfg.AllowGroups),
+		adminGroups: normalizeSet(cfg.AdminGroups),
 		httpClient:  cfg.HTTPClient,
 		onLogin:     cfg.OnLogin,
 		mux:         http.NewServeMux(),
@@ -106,6 +117,16 @@ func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg OIDCConfig) 
 	h.mux.HandleFunc("GET /auth/oidc/login", h.handleLogin)
 	h.mux.HandleFunc("GET /auth/oidc/callback", h.handleCallback)
 	return h, nil
+}
+
+func normalizeSet(items []string) map[string]bool {
+	out := make(map[string]bool, len(items))
+	for _, s := range items {
+		if norm := strings.ToLower(strings.TrimSpace(s)); norm != "" {
+			out[norm] = true
+		}
+	}
+	return out
 }
 
 // DisplayName returns the configured label for the OIDC login button.
@@ -119,12 +140,16 @@ func (h *OIDCHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OIDCHandler) oauth2Config(redirectURL string) oauth2.Config {
+	scopes := []string{oidc.ScopeOpenID, "profile", "email"}
+	if len(h.allowGroups) > 0 || len(h.adminGroups) > 0 {
+		scopes = append(scopes, "groups")
+	}
 	return oauth2.Config{
 		ClientID:     h.clientID,
 		ClientSecret: h.clientSec,
 		Endpoint:     h.endpoint,
 		RedirectURL:  redirectURL,
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       scopes,
 	}
 }
 
@@ -152,6 +177,7 @@ func (h *OIDCHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		nonce:       nonce,
 		verifier:    verifier,
 		redirectURL: redirectURL,
+		nextURL:     sanitizeNextURL(r.URL.Query().Get("next")),
 		expiresAt:   time.Now().Add(oidcTxTTL),
 	})
 
@@ -224,57 +250,142 @@ func (h *OIDCHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	identity, err := h.resolveIdentity(idToken)
+	identity, role, err := h.resolveIdentityAndRole(idToken)
 	if err != nil {
 		redirectOIDCError(w, r, err.Error())
 		return
 	}
 
 	subject := "oidc:" + identity
-	sessionTok, err := h.auth.CreateSession(r.Context(), subject)
+	sessionTok, err := h.auth.CreateSessionWithRole(r.Context(), subject, role)
 	if err != nil {
 		redirectOIDCError(w, r, "failed to create session")
 		return
 	}
 	w.Header().Add("Set-Cookie", SessionCookieHeader(sessionTok, secure, int(sessionTTL.Seconds())))
 	if h.onLogin != nil {
-		h.onLogin(r.Context(), subject)
+		h.onLogin(r.Context(), subject, role)
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	dest := "/"
+	if tx.nextURL != "" {
+		dest = tx.nextURL
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
 }
 
-func (h *OIDCHandler) resolveIdentity(idToken *oidc.IDToken) (string, error) {
+func (h *OIDCHandler) resolveIdentityAndRole(idToken *oidc.IDToken) (identity, role string, err error) {
 	var claims struct {
 		Email             string `json:"email"`
 		EmailVerified     *bool  `json:"email_verified"`
 		PreferredUsername string `json:"preferred_username"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
-		return "", errors.New("failed to parse OIDC claims")
+		return "", "", errors.New("failed to parse OIDC claims")
 	}
+
+	var rawClaims map[string]any
+	_ = idToken.Claims(&rawClaims)
+	groups := extractGroups(rawClaims[h.groupsClaim])
 
 	email := strings.TrimSpace(claims.Email)
 	emailTrusted := email != "" && (claims.EmailVerified == nil || *claims.EmailVerified)
 	sub := strings.TrimSpace(idToken.Subject)
 
-	if len(h.allowed) > 0 {
-		allowed := (emailTrusted && h.allowed[strings.ToLower(email)]) ||
-			(sub != "" && h.allowed[strings.ToLower(sub)])
-		if !allowed {
-			return "", errors.New("account is not authorized for piv-pki admin access")
-		}
+	emailAllowed := (emailTrusted && h.allowEmails[strings.ToLower(email)]) ||
+		(sub != "" && h.allowEmails[strings.ToLower(sub)])
+	inAdminGroup := hasAnyGroup(groups, h.adminGroups)
+	inAllowGroup := hasAnyGroup(groups, h.allowGroups)
+
+	role, err = h.decideRole(emailAllowed, inAdminGroup, inAllowGroup)
+	if err != nil {
+		return "", "", err
 	}
 
 	switch {
 	case emailTrusted:
-		return email, nil
+		return email, role, nil
 	case strings.TrimSpace(claims.PreferredUsername) != "":
-		return strings.TrimSpace(claims.PreferredUsername), nil
+		return strings.TrimSpace(claims.PreferredUsername), role, nil
 	case sub != "":
-		return sub, nil
+		return sub, role, nil
 	default:
-		return "", errors.New("OIDC token missing subject claim")
+		return "", "", errors.New("OIDC token missing subject claim")
 	}
+}
+
+func (h *OIDCHandler) decideRole(emailAllowed, inAdminGroup, inAllowGroup bool) (string, error) {
+	groupOK := len(h.allowGroups) == 0 || inAllowGroup
+
+	if len(h.adminGroups) > 0 {
+		if inAdminGroup || emailAllowed {
+			return RoleAdmin, nil
+		}
+		if h.selfService && groupOK {
+			return RoleCardholder, nil
+		}
+		return "", errors.New("account is not authorized for piv-pki access")
+	}
+
+	if len(h.allowEmails) > 0 {
+		if emailAllowed {
+			return RoleAdmin, nil
+		}
+		if h.selfService && groupOK {
+			return RoleCardholder, nil
+		}
+		return "", errors.New("account is not authorized for piv-pki access")
+	}
+
+	if len(h.allowGroups) > 0 {
+		if inAllowGroup {
+			return RoleAdmin, nil
+		}
+		return "", errors.New("account is not in an allowed OIDC group")
+	}
+
+	return RoleAdmin, nil
+}
+
+func extractGroups(raw any) []string {
+	switch v := raw.(type) {
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if norm := strings.ToLower(strings.TrimSpace(s)); norm != "" {
+					out = append(out, norm)
+				}
+			}
+		}
+		return out
+	case string:
+		var out []string
+		for part := range strings.FieldsFuncSeq(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if norm := strings.ToLower(strings.TrimSpace(part)); norm != "" {
+				out = append(out, norm)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func hasAnyGroup(userGroups []string, allowed map[string]bool) bool {
+	for _, g := range userGroups {
+		if allowed[g] {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeNextURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `/\`) {
+		return ""
+	}
+	return raw
 }
 
 func (h *OIDCHandler) storeTx(id string, tx oidcTx) {

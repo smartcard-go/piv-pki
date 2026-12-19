@@ -15,9 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
 // SSHSignParams configures SignSSHKey.
@@ -205,6 +207,7 @@ func (e *Engine) SignSSHKey(ctx context.Context, p *SSHSignParams) (sqlcgen.SshC
 		return sqlcgen.SshCertificate{}, err
 	}
 	e.auditLocked(ctx, p.Actor, "ssh.sign", "ssh_certificate", strconv.FormatInt(row.Serial, 10), keyID)
+	telemetry.RecordSSHCertIssued(ctx, certType, certType)
 	return row, nil
 }
 
@@ -257,6 +260,9 @@ func (e *Engine) ListSSHCertificates(ctx context.Context, includeRevoked bool) (
 
 // RevokeSSHCertificate marks an SSH certificate revoked.
 func (e *Engine) RevokeSSHCertificate(ctx context.Context, serial int64, actor string) (sqlcgen.SshCertificate, error) {
+	ctx, span := telemetry.StartSpan(ctx, "ca.revoke_ssh_certificate", attribute.Int64("ssh.serial", serial))
+	defer span.End()
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.q.RevokeSSHCertificate(ctx, sqlcgen.RevokeSSHCertificateParams{
@@ -265,6 +271,7 @@ func (e *Engine) RevokeSSHCertificate(ctx context.Context, serial int64, actor s
 	}); err != nil {
 		return sqlcgen.SshCertificate{}, err
 	}
+	telemetry.RecordSSHCertRevoked(ctx)
 	e.auditLocked(ctx, actor, "ssh.revoke", "ssh_certificate", strconv.FormatInt(serial, 10), "")
 	return e.q.GetSSHCertificate(ctx, serial)
 }
