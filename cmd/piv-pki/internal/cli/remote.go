@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,6 +17,7 @@ import (
 
 	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
+	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 )
 
 func (a *App) serverURL() (string, error) {
@@ -43,12 +43,15 @@ func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{}
-	if a.Insecure {
-		hc.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // user-requested --insecure for homelab self-signed TLS
-		}
+	baseTr, ok := http.DefaultTransport.(*http.Transport)
+	var trHTTP *http.Transport
+	if ok {
+		trHTTP = baseTr.Clone()
+	} else {
+		trHTTP = &http.Transport{}
 	}
+	trHTTP.TLSClientConfig = tlsconfig.Client(a.Insecure)
+	hc := &http.Client{Transport: trHTTP}
 	tr := connecthttp.NewTransport(hc, baseURL)
 	if !useAuth {
 		return connect.NewClient(tr), nil

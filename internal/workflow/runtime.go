@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 )
 
 // Config controls how piv-pki-server connects to Temporal.
@@ -189,7 +190,7 @@ func ensureMaintainSchedule(ctx context.Context, c client.Client, interval time.
 }
 
 func loadClientTLS(certPath, keyPath, caPath string) (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	cfg := tlsconfig.Client(false)
 	if certPath != "" || keyPath != "" {
 		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 		if err != nil {

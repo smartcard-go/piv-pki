@@ -32,6 +32,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
 	"github.com/smartcard-go/piv-pki/internal/public"
+	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 	"github.com/smartcard-go/piv-pki/internal/workflow"
 	"github.com/smartcard-go/piv-pki/web"
 )
@@ -368,10 +369,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if cfg.tlsCert != "" && cfg.tlsKey != "" {
-		srv.TLSConfig = &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			ClientAuth: tls.RequestClientCert,
-		}
+		srv.TLSConfig = tlsconfig.Server(tls.RequestClientCert)
 		protos.SetHTTP2(true)
 	}
 	return srv
