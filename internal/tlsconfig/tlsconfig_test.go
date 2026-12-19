@@ -17,7 +17,7 @@ import (
 
 func selfSignedCert(t *testing.T) tls.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +40,9 @@ func selfSignedCert(t *testing.T) tls.Certificate {
 
 func TestTLS13PQCNegotiationAndTLS12Rejection(t *testing.T) {
 	srvCfg := tlsconfig.Server(tls.NoClientCert)
+	if srvCfg.CurvePreferences != nil {
+		t.Fatalf("CurvePreferences must be nil to respect Go PQC defaults, got %v", srvCfg.CurvePreferences)
+	}
 	srvCfg.Certificates = []tls.Certificate{selfSignedCert(t)}
 
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)

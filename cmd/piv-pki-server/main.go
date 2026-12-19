@@ -55,6 +55,7 @@ type serverConfig struct {
 	corsOrigins       string
 	reflect           bool
 	acmeEnabled       bool
+	acmeBaseURL       string
 	acmeRequireEAB    bool
 	acmeDomains       string
 	acmeValidityDays  int
@@ -120,6 +121,7 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
 	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
 	pf.BoolVar(&cfg.acmeEnabled, "acme", false, "Enable embedded RFC 8555 ACME server at /acme/directory")
+	pf.StringVar(&cfg.acmeBaseURL, "acme-base-url", "", "Public ACME base URL (e.g. https://ca.home.arpa:8443/acme; defaults to listen address)")
 	pf.BoolVar(&cfg.acmeRequireEAB, "acme-require-eab", true, "Require External Account Binding (EAB) for new ACME accounts")
 	pf.StringVar(&cfg.acmeDomains, "acme-domains", "", "Comma-separated allowed ACME domain suffixes (e.g. home.arpa,internal; empty = any)")
 	pf.IntVar(&cfg.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
@@ -150,6 +152,7 @@ func newRootCmd() *cobra.Command {
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
 			s.Row("ACME enabled", strconv.FormatBool(cfg.acmeEnabled))
 			if cfg.acmeEnabled {
+				s.Row("ACME base URL", cfg.resolvedACMEBaseURL())
 				s.Row("ACME require EAB", strconv.FormatBool(cfg.acmeRequireEAB))
 				s.Row("ACME domains", cmpOr(cfg.acmeDomains, "(any)"))
 				s.Row("ACME validity days", strconv.Itoa(cfg.acmeValidityDays))
@@ -212,6 +215,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.corsOrigins = v.GetString("cors-origins")
 	c.reflect = v.GetBool("reflect")
 	c.acmeEnabled = v.GetBool("acme")
+	c.acmeBaseURL = v.GetString("acme-base-url")
 	c.acmeRequireEAB = v.GetBool("acme-require-eab")
 	c.acmeDomains = v.GetString("acme-domains")
 	c.acmeValidityDays = v.GetInt("acme-validity-days")
@@ -276,7 +280,29 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	}
 	defer runner.Stop()
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr)
+	var acmeHandler http.Handler
+	if cfg.acmeEnabled {
+		baseURL := cfg.resolvedACMEBaseURL()
+		acmeSrv, err := acme.New(ctx, engine, sqldb, acme.Options{
+			BaseURL:              baseURL,
+			AllowInsecureBaseURL: strings.HasPrefix(baseURL, "http://"),
+			RequireEAB:           cfg.acmeRequireEAB,
+			AllowedDomains:       splitCSV(cfg.acmeDomains),
+			ValidityDays:         cfg.acmeValidityDays,
+			Logger:               log.With("component", "acme"),
+		})
+		if err != nil {
+			return fmt.Errorf("init ACME server: %w", err)
+		}
+		acmeHandler = acmeSrv
+		go func() {
+			if err := acmeSrv.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.ErrorContext(ctx, "ACME worker exited", "err", err)
+			}
+		}()
+	}
+
+	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler)
 	errCh := make(chan error, 2)
 	go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 
@@ -310,6 +336,17 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		_ = pubSrv.Shutdown(shutCtx)
 	}
 	return nil
+}
+
+func (c *serverConfig) resolvedACMEBaseURL() string {
+	if strings.TrimSpace(c.acmeBaseURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(c.acmeBaseURL), "/")
+	}
+	scheme := "http"
+	if c.tlsCert != "" && c.tlsKey != "" {
+		scheme = "https"
+	}
+	return scheme + "://" + c.listenAddr + "/acme"
 }
 
 func bootstrapAuthAndUnlock(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) error {
@@ -371,7 +408,7 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler http.Handler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiSrv := api.New(engine, authMgr, api.Options{
@@ -380,13 +417,9 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		RateLimit:   true,
 	})
 	handler := apiSrv.Mount(mux)
-	if cfg.acmeEnabled {
+	if acmeHandler != nil {
 		outer := http.NewServeMux()
-		outer.Handle("/acme/", acme.NewHandler(engine, acme.Options{
-			RequireEAB:     cfg.acmeRequireEAB,
-			AllowedDomains: splitCSV(cfg.acmeDomains),
-			ValidityDays:   cfg.acmeValidityDays,
-		}))
+		outer.Handle("/acme/", acmeHandler)
 		outer.Handle("/", handler)
 		handler = outer
 	}

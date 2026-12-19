@@ -1,29 +1,63 @@
 package acme_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/base64"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 
+	acmeserver "github.com/misiektoja/go-acme-server"
+	"github.com/misiektoja/go-acme-server/challenge"
+	"github.com/misiektoja/go-acme-server/storetest"
 	xacme "golang.org/x/crypto/acme"
 
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/acme"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
+	"github.com/smartcard-go/piv-pki/internal/pkcs8"
 )
 
-func setupACMETestCA(t *testing.T) (*ca.Engine, *x509.CertPool) {
+func TestSQLiteStoreContract(t *testing.T) {
+	storetest.Run(t, func(t *testing.T) acmeserver.Store {
+		t.Helper()
+		ctx := t.Context()
+		sqldb, err := db.Open(ctx, ":memory:")
+		if err != nil {
+			t.Fatalf("open db: %v", err)
+		}
+		t.Cleanup(func() { _ = sqldb.Close() })
+		st, err := acme.NewSQLiteStore(ctx, sqldb)
+		if err != nil {
+			t.Fatalf("new sqlite store: %v", err)
+		}
+		return st
+	})
+}
+
+type loopbackResolver struct{}
+
+func (loopbackResolver) LookupNetIP(_ context.Context, _, _ string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+}
+
+func setupACMETestCA(t *testing.T) (*ca.Engine, *sql.DB, *x509.CertPool) {
 	t.Helper()
+	orig := pkcs8.Iterations
+	pkcs8.Iterations = 1000
+	t.Cleanup(func() { pkcs8.Iterations = orig })
+
 	ctx := t.Context()
 	sqldb, err := db.Open(ctx, ":memory:")
 	if err != nil {
@@ -54,12 +88,14 @@ func setupACMETestCA(t *testing.T) (*ca.Engine, *x509.CertPool) {
 			roots.AppendCertsFromPEM([]byte(auths[i].CertPem))
 		}
 	}
-	return eng, roots
+	return eng, sqldb, roots
 }
 
 func TestACMEEndToEnd(t *testing.T) {
-	ctx := t.Context()
-	eng, roots := setupACMETestCA(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	eng, sqldb, roots := setupACMETestCA(t)
 
 	// Start a loopback HTTP-01 responder.
 	var mu sync.RWMutex
@@ -85,25 +121,46 @@ func TestACMEEndToEnd(t *testing.T) {
 		challPort = challPort*10 + int(ch-'0')
 	}
 
-	acmeSrv := httptest.NewTLSServer(acme.NewHandler(eng, acme.Options{
+	httpVal, err := challenge.NewHTTP01(challenge.HTTPOptions{
+		Network: challenge.NetworkOptions{
+			Resolver:        loopbackResolver{},
+			AllowedNetworks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+		},
+		TestPort: challPort,
+	})
+	if err != nil {
+		t.Fatalf("new http-01 validator: %v", err)
+	}
+
+	var handler http.Handler
+	acmeTLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+	}))
+	defer acmeTLS.Close()
+
+	srv, err := acme.New(ctx, eng, sqldb, acme.Options{
+		BaseURL:        acmeTLS.URL + "/acme",
 		RequireEAB:     true,
 		AllowedDomains: []string{"home.arpa"},
 		ValidityDays:   30,
-		Validator: &acme.NetValidator{
-			HTTPPort: challPort,
-			DialHost: "127.0.0.1",
+		Validators: map[acmeserver.ChallengeType]acmeserver.Validator{
+			acmeserver.ChallengeHTTP01: httpVal,
 		},
-	}))
-	defer acmeSrv.Close()
+	})
+	if err != nil {
+		t.Fatalf("acme.New: %v", err)
+	}
+	handler = srv
+	go func() { _ = srv.Run(ctx) }()
 
-	acctKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	acctKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatalf("gen account key: %v", err)
 	}
 	client := &xacme.Client{
 		Key:          acctKey,
-		DirectoryURL: acmeSrv.URL + "/acme/directory",
-		HTTPClient:   acmeSrv.Client(),
+		DirectoryURL: acmeTLS.URL + "/acme/directory",
+		HTTPClient:   acmeTLS.Client(),
 	}
 
 	// 1. Registration without EAB must fail.
@@ -135,11 +192,11 @@ func TestACMEEndToEnd(t *testing.T) {
 	}
 
 	// 3. Reusing the same EAB key with a second account key must fail.
-	otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	otherClient := &xacme.Client{
 		Key:          otherKey,
-		DirectoryURL: acmeSrv.URL + "/acme/directory",
-		HTTPClient:   acmeSrv.Client(),
+		DirectoryURL: acmeTLS.URL + "/acme/directory",
+		HTTPClient:   acmeTLS.Client(),
 	}
 	if _, err := otherClient.Register(ctx, &xacme.Account{
 		ExternalAccountBinding: &xacme.ExternalAccountBinding{
@@ -223,8 +280,8 @@ func TestACMEEndToEnd(t *testing.T) {
 		return certs
 	}
 
-	// 5. Issue classical ECDSA P-256 TLS certificate and revoke it.
-	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// 5. Issue classical ECDSA P-384 TLS certificate and revoke it.
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	ecCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
 		Subject:  pkix.Name{CommonName: "app.home.arpa"},
 		DNSNames: []string{"app.home.arpa"},

@@ -60,6 +60,24 @@ func (e *Engine) RevokeACMEEABKey(ctx context.Context, kid, actor string) error 
 // IssueACMECert signs an ACME-validated CSR using the active default Issuing CA
 // and returns the PEM certificate chain (leaf + issuing CA) and hex serial.
 func (e *Engine) IssueACMECert(ctx context.Context, csrDER []byte, dnsNames []string, ipAddrs []net.IP, validityDays int, actor string) (chainPEM []byte, serial string, err error) {
+	if validityDays <= 0 {
+		validityDays = 90
+	}
+	now := e.now()
+	chainDER, serial, err := e.IssueACMECertDER(ctx, csrDER, dnsNames, ipAddrs, now.Add(-5*time.Minute), now.AddDate(0, 0, validityDays), actor)
+	if err != nil {
+		return nil, "", err
+	}
+	var sb strings.Builder
+	for _, der := range chainDER {
+		sb.WriteString(encodeCertPEM(der))
+	}
+	return []byte(sb.String()), serial, nil
+}
+
+// IssueACMECertDER signs an ACME-validated CSR using the active default Issuing
+// CA and returns the raw DER certificate chain (leaf + issuing CA) and hex serial.
+func (e *Engine) IssueACMECertDER(ctx context.Context, csrDER []byte, dnsNames []string, ipAddrs []net.IP, notBefore, notAfter time.Time, actor string) (chainDER [][]byte, serial string, err error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return nil, "", fmt.Errorf("ca: parse ACME CSR: %w", err)
@@ -69,9 +87,6 @@ func (e *Engine) IssueACMECert(ctx context.Context, csrDER []byte, dnsNames []st
 	}
 	if err := verifyCSRSANsAllowed(csr, dnsNames, ipAddrs); err != nil {
 		return nil, "", err
-	}
-	if validityDays <= 0 {
-		validityDays = 90
 	}
 
 	e.mu.Lock()
@@ -85,6 +100,12 @@ func (e *Engine) IssueACMECert(ctx context.Context, csrDER []byte, dnsNames []st
 	}
 
 	now := e.now()
+	if notBefore.IsZero() {
+		notBefore = now.Add(-5 * time.Minute)
+	}
+	if notAfter.IsZero() || !notAfter.After(notBefore) {
+		notAfter = now.AddDate(0, 0, 90)
+	}
 	cn := ""
 	if len(dnsNames) > 0 {
 		cn = dnsNames[0]
@@ -93,8 +114,8 @@ func (e *Engine) IssueACMECert(ctx context.Context, csrDER []byte, dnsNames []st
 	}
 	tmpl := &x509.Certificate{
 		Subject:               pkix.Name{CommonName: cn, Organization: []string{e.cfg.Organization}},
-		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.AddDate(0, 0, validityDays),
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
@@ -120,8 +141,7 @@ func (e *Engine) IssueACMECert(ctx context.Context, csrDER []byte, dnsNames []st
 		return nil, "", err
 	}
 	e.auditLocked(ctx, actor, "acme.issue", "certificate", serial, strings.Join(dnsNames, ","))
-	chain := encodeCertPEM(cert.Raw) + issuer.row.CertPem
-	return []byte(chain), serial, nil
+	return [][]byte{cert.Raw, issuer.cert.Raw}, serial, nil
 }
 
 func verifyCSRSANsAllowed(csr *x509.CertificateRequest, dnsNames []string, ipAddrs []net.IP) error {
