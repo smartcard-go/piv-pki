@@ -11,6 +11,7 @@
 		FileBadge2,
 		ScrollText,
 		Settings,
+		Terminal,
 		Lock,
 		Unlock,
 		LogOut
@@ -35,6 +36,7 @@
 		{ href: '/cardholders', label: 'Cardholders', icon: Users },
 		{ href: '/cards', label: 'PIV Cards', icon: CreditCard },
 		{ href: '/certificates', label: 'Certificates', icon: FileBadge2 },
+		{ href: '/ssh', label: 'SSH CA', icon: Terminal },
 		{ href: '/audit', label: 'Audit Log', icon: ScrollText },
 		{ href: '/settings', label: 'Settings & Tokens', icon: Settings }
 	];

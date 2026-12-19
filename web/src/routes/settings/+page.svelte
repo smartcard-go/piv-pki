@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { authApi, pkiApi, errMsg, fmtDate } from '$lib/api';
-	import type { ACMEEABKey, APIToken, PKIConfig } from '$lib/gen/pivpki/v1/pki_pb';
+	import type { ACMEAccountInfo, ACMEEABKey, ACMEOrderInfo, APIToken, PKIConfig } from '$lib/gen/pivpki/v1/pki_pb';
 
 	let tokens = $state<APIToken[]>([]);
 	let eabKeys = $state<ACMEEABKey[]>([]);
+	let acmeAccounts = $state<ACMEAccountInfo[]>([]);
+	let acmeOrders = $state<ACMEOrderInfo[]>([]);
 	let cfg = $state<PKIConfig | null>(null);
 	let name = $state('');
 	let expiresInDays = $state(90);
@@ -15,14 +17,18 @@
 
 	async function load() {
 		try {
-			const [t, c, e] = await Promise.all([
+			const [t, c, e, acc, ord] = await Promise.all([
 				authApi.listAPITokens({}),
 				pkiApi.getConfig({}).catch(() => null),
-				pkiApi.listACMEEABKeys({}).catch(() => ({ keys: [] as ACMEEABKey[] }))
+				pkiApi.listACMEEABKeys({}).catch(() => ({ keys: [] as ACMEEABKey[] })),
+				pkiApi.listACMEAccounts({}).catch(() => ({ accounts: [] as ACMEAccountInfo[] })),
+				pkiApi.listACMEOrders({}).catch(() => ({ orders: [] as ACMEOrderInfo[] }))
 			]);
 			tokens = t.tokens;
 			cfg = c;
 			eabKeys = e.keys;
+			acmeAccounts = acc.accounts;
+			acmeOrders = ord.orders;
 		} catch (e) {
 			error = errMsg(e);
 		}
@@ -194,6 +200,33 @@ HMAC Key: {newEab.hmacKey}</pre>
 				</tbody>
 			</table>
 		</div>
+
+		{#if acmeAccounts.length > 0 || acmeOrders.length > 0}
+			<div class="grid gap-4 pt-2 sm:grid-cols-2">
+				<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
+					<h3 class="mb-2 text-xs font-semibold uppercase text-slate-300">ACME Accounts ({acmeAccounts.length})</h3>
+					<ul class="space-y-1.5 text-xs">
+						{#each acmeAccounts as a}
+							<li class="flex items-center justify-between gap-2">
+								<span class="truncate font-mono text-slate-200">{a.contact.join(', ') || a.id.slice(0, 12)}</span>
+								<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-emerald-300">{a.status}</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
+				<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
+					<h3 class="mb-2 text-xs font-semibold uppercase text-slate-300">Recent ACME Orders ({acmeOrders.length})</h3>
+					<ul class="space-y-1.5 text-xs">
+						{#each acmeOrders.slice(0, 10) as o}
+							<li class="flex items-center justify-between gap-2">
+								<span class="truncate font-mono text-slate-200">{o.identifiers.join(', ')}</span>
+								<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-300">{o.status}</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			</div>
+		{/if}
 	</section>
 
 	{#if cfg}

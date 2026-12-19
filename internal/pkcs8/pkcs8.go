@@ -19,6 +19,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // PEMType is the PEM block type of an encrypted private key.
@@ -57,9 +59,18 @@ type pbkdf2Params struct {
 }
 
 // Encrypt is key, as PKCS #8, encrypted with passphrase and PEM-encoded.
+// OpenSSH composite keys (e.g. ssh-mldsa44-ed25519) are encrypted as OpenSSH
+// passphrase-protected private keys.
 func Encrypt(key crypto.Signer, passphrase []byte) ([]byte, error) {
 	if len(passphrase) == 0 {
 		return nil, errors.New("pkcs8: an empty passphrase")
+	}
+	if _, ok := key.(*ssh.CompositePrivateKey); ok {
+		blk, err := ssh.MarshalPrivateKeyWithPassphrase(key, "", passphrase)
+		if err != nil {
+			return nil, err
+		}
+		return pem.EncodeToMemory(blk), nil
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -112,12 +123,25 @@ func Encrypt(key crypto.Signer, passphrase []byte) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: PEMType, Bytes: info}), nil
 }
 
-// Decrypt is the private key in b, an ENCRYPTED PRIVATE KEY PEM block,
-// decrypted with passphrase: one with PBES2, PBKDF2 with HMAC-SHA-256 and
-// AES-256-CBC, as Encrypt writes it.
+// Decrypt is the private key in b, an ENCRYPTED PRIVATE KEY PEM block (or
+// passphrase-protected OPENSSH PRIVATE KEY), decrypted with passphrase.
 func Decrypt(b, passphrase []byte) (crypto.Signer, error) {
 	block, _ := pem.Decode(b)
-	if block == nil || block.Type != PEMType {
+	if block == nil {
+		return nil, fmt.Errorf("pkcs8: no %s PEM block", PEMType)
+	}
+	if block.Type == "OPENSSH PRIVATE KEY" {
+		raw, err := ssh.ParseRawPrivateKeyWithPassphrase(b, passphrase)
+		if err != nil {
+			return nil, ErrPassphrase
+		}
+		signer, ok := raw.(crypto.Signer)
+		if !ok {
+			return nil, fmt.Errorf("pkcs8: decrypted OpenSSH key %T is not a crypto.Signer", raw)
+		}
+		return signer, nil
+	}
+	if block.Type != PEMType {
 		return nil, fmt.Errorf("pkcs8: no %s PEM block", PEMType)
 	}
 	kdf, iv, encrypted, err := parsePBES2(block.Bytes)

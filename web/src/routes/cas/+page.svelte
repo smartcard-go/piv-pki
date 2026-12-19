@@ -302,4 +302,12 @@
 			</tbody>
 		</table>
 	</section>
+
+	<section class="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+		<h2 class="text-sm font-semibold text-white">Trust Root CA on Fedora / RHEL</h2>
+		<p class="text-xs text-slate-400">Install the Root CA into the system trust store using the CLI or <code class="rounded bg-slate-950 px-1">update-ca-trust</code>:</p>
+		<pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">sudo piv-pki --server https://&lt;ca-host&gt;:8443 --token &lt;token&gt; trust install
+# Or using the downloaded root.pem:
+sudo cp root.pem /etc/pki/ca-trust/source/anchors/piv-pki-root.crt &amp;&amp; sudo update-ca-trust extract</pre>
+	</section>
 </div>

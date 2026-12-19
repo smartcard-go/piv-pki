@@ -55,6 +55,22 @@ func NewHandler(src Source) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if p == "ssh/revoked_keys" {
+			if src2, ok := src.(interface {
+				SSHRevokedKeys(ctx context.Context) ([]byte, error)
+			}); ok {
+				data, err := src2.SSHRevokedKeys(r.Context())
+				if err != nil {
+					http.Error(w, "revoked keys unavailable", http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				_, _ = w.Write(data)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
 		servePublicGet(w, r, src, p)
 	})
 }

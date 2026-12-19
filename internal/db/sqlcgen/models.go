@@ -50,6 +50,13 @@ type AcmeOrder struct {
 	CreatedAt       string `json:"created_at"`
 }
 
+type AcmeStoreKv struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Seq  int64  `json:"seq"`
+	Data []byte `json:"data"`
+}
+
 type ApiToken struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
@@ -190,4 +197,27 @@ type Setting struct {
 	Key       string `json:"key"`
 	Value     string `json:"value"`
 	UpdatedAt string `json:"updated_at"`
+}
+
+type SshAuthority struct {
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Algorithm string `json:"algorithm"`
+	PublicKey string `json:"public_key"`
+	KeyPem    string `json:"key_pem"`
+	CreatedAt string `json:"created_at"`
+}
+
+type SshCertificate struct {
+	Serial         int64          `json:"serial"`
+	CaName         string         `json:"ca_name"`
+	CertType       string         `json:"cert_type"`
+	KeyID          string         `json:"key_id"`
+	PrincipalsCsv  string         `json:"principals_csv"`
+	PublicKeyFp    string         `json:"public_key_fp"`
+	ValidAfter     string         `json:"valid_after"`
+	ValidBefore    string         `json:"valid_before"`
+	RevokedAt      sql.NullString `json:"revoked_at"`
+	CertAuthorized string         `json:"cert_authorized"`
+	CreatedAt      string         `json:"created_at"`
 }

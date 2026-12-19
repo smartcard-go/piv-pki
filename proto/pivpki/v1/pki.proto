@@ -92,6 +92,8 @@ service PKIService {
   rpc ListACMEEABKeys(Empty) returns (ListACMEEABKeysResponse);
   rpc CreateACMEEABKey(CreateACMEEABKeyRequest) returns (CreateACMEEABKeyResponse);
   rpc RevokeACMEEABKey(IDRequest) returns (Empty);
+  rpc ListACMEAccounts(Empty) returns (ListACMEAccountsResponse);
+  rpc ListACMEOrders(Empty) returns (ListACMEOrdersResponse);
 }
 
 message DashboardResponse {
@@ -584,3 +586,94 @@ message AuditLog {
 message ListAuditLogsResponse {
   repeated AuditLog logs = 1;
 }
+
+message ACMEAccountInfo {
+  string id = 1;
+  string status = 2;
+  string key_thumbprint = 3;
+  repeated string contact = 4;
+  string external_account_id = 5;
+  string created_at = 6;
+}
+
+message ListACMEAccountsResponse {
+  repeated ACMEAccountInfo accounts = 1;
+}
+
+message ACMEOrderInfo {
+  string id = 1;
+  string account_id = 2;
+  string status = 3;
+  repeated string identifiers = 4;
+  string certificate_id = 5;
+  string expires_at = 6;
+  string created_at = 7;
+}
+
+message ListACMEOrdersResponse {
+  repeated ACMEOrderInfo orders = 1;
+}
+
+// ---------------------------------------------------------------------------
+// SSHService
+// ---------------------------------------------------------------------------
+service SSHService {
+  rpc ListSSHAuthorities(Empty) returns (ListSSHAuthoritiesResponse);
+  rpc InitSSHCA(InitSSHCARequest) returns (SSHAuthority);
+  rpc SignSSHKey(SignSSHKeyRequest) returns (SSHCertificate);
+  rpc ListSSHCertificates(ListSSHCertificatesRequest) returns (ListSSHCertificatesResponse);
+  rpc RevokeSSHCertificate(RevokeSSHCertificateRequest) returns (SSHCertificate);
+}
+
+message SSHAuthority {
+  string name = 1; // "user" or "host"
+  string role = 2;
+  string algorithm = 3;
+  string public_key = 4; // OpenSSH authorized_keys format
+  string created_at = 5;
+}
+
+message ListSSHAuthoritiesResponse {
+  repeated SSHAuthority authorities = 1;
+}
+
+message InitSSHCARequest {
+  string role = 1 [(buf.validate.field).string = {in: ["user", "host"]}];
+  string algorithm = 2; // "ed25519" (default), "p384", "mldsa44-ed25519"
+}
+
+message SignSSHKeyRequest {
+  string cert_type = 1 [(buf.validate.field).string = {in: ["user", "host"]}];
+  string public_key = 2 [(buf.validate.field).string.min_len = 1];
+  string key_id = 3;
+  repeated string principals = 4 [(buf.validate.field).repeated.min_items = 1];
+  int64 ttl_seconds = 5; // default 12h for user, 30d for host
+  repeated string extensions = 6; // user certs only; empty = OpenSSH defaults
+}
+
+message SSHCertificate {
+  int64 serial = 1;
+  string ca_name = 2;
+  string cert_type = 3;
+  string key_id = 4;
+  repeated string principals = 5;
+  string public_key_fp = 6;
+  string valid_after = 7;
+  string valid_before = 8;
+  string revoked_at = 9;
+  string cert_authorized = 10; // OpenSSH *-cert-v01@openssh.com format
+  string created_at = 11;
+}
+
+message ListSSHCertificatesRequest {
+  bool include_revoked = 1;
+}
+
+message ListSSHCertificatesResponse {
+  repeated SSHCertificate certificates = 1;
+}
+
+message RevokeSSHCertificateRequest {
+  int64 serial = 1 [(buf.validate.field).int64.gt = 0];
+}
+

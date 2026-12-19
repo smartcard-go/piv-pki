@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,6 +33,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
+	"github.com/smartcard-go/piv-pki/internal/est"
 	"github.com/smartcard-go/piv-pki/internal/public"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 	"github.com/smartcard-go/piv-pki/internal/workflow"
@@ -59,6 +61,13 @@ type serverConfig struct {
 	acmeRequireEAB    bool
 	acmeDomains       string
 	acmeValidityDays  int
+	estEnabled        bool
+	estValidityDays   int
+	backupDir         string
+	backupInterval    time.Duration
+	backupKeep        int
+	alertWebhook      string
+	alertWindow       time.Duration
 	maintainInterval  time.Duration
 	logFormat         string
 	temporalMode      string
@@ -125,6 +134,13 @@ func newRootCmd() *cobra.Command {
 	pf.BoolVar(&cfg.acmeRequireEAB, "acme-require-eab", true, "Require External Account Binding (EAB) for new ACME accounts")
 	pf.StringVar(&cfg.acmeDomains, "acme-domains", "", "Comma-separated allowed ACME domain suffixes (e.g. home.arpa,internal; empty = any)")
 	pf.IntVar(&cfg.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
+	pf.BoolVar(&cfg.estEnabled, "est", false, "Enable RFC 7030 EST server at /.well-known/est/")
+	pf.IntVar(&cfg.estValidityDays, "est-validity-days", 90, "Validity period in days for EST-issued certificates")
+	pf.StringVar(&cfg.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
+	pf.DurationVar(&cfg.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
+	pf.IntVar(&cfg.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
+	pf.StringVar(&cfg.alertWebhook, "alert-webhook", "", "Webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord/Slack)")
+	pf.DurationVar(&cfg.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -157,6 +173,9 @@ func newRootCmd() *cobra.Command {
 				s.Row("ACME domains", cmpOr(cfg.acmeDomains, "(any)"))
 				s.Row("ACME validity days", strconv.Itoa(cfg.acmeValidityDays))
 			}
+			s.Row("EST enabled", strconv.FormatBool(cfg.estEnabled))
+			s.Row("Backup dir", cmpOr(cfg.backupDir, "(disabled)"))
+			s.Row("Alert webhook", cmpOr(cfg.alertWebhook, "(disabled)"))
 			s.Row("Temporal mode", cfg.temporalMode)
 			switch cfg.temporalMode {
 			case "external":
@@ -190,6 +209,10 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 			"public-listen":      ":8080",
 			"acme-require-eab":   true,
 			"acme-validity-days": 90,
+			"est-validity-days":  90,
+			"backup-interval":    24 * time.Hour,
+			"backup-keep":        7,
+			"alert-window":       14 * 24 * time.Hour,
 			"maintain-interval":  time.Hour,
 			"log-format":         "text",
 			"temporal-mode":      "embedded",
@@ -219,6 +242,13 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.acmeRequireEAB = v.GetBool("acme-require-eab")
 	c.acmeDomains = v.GetString("acme-domains")
 	c.acmeValidityDays = v.GetInt("acme-validity-days")
+	c.estEnabled = v.GetBool("est")
+	c.estValidityDays = v.GetInt("est-validity-days")
+	c.backupDir = v.GetString("backup-dir")
+	c.backupInterval = v.GetDuration("backup-interval")
+	c.backupKeep = v.GetInt("backup-keep")
+	c.alertWebhook = v.GetString("alert-webhook")
+	c.alertWindow = v.GetDuration("alert-window")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -274,7 +304,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	}
 	warnListenConfig(ctx, cfg, log)
 
-	runner, err := startWorkflowRunner(ctx, cfg, engine, log)
+	runner, err := startWorkflowRunner(ctx, cfg, engine, sqldb, log)
 	if err != nil {
 		return err
 	}
@@ -302,7 +332,12 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		}()
 	}
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler)
+	var estHandler http.Handler
+	if cfg.estEnabled {
+		estHandler = est.NewHandler(engine, authMgr, est.Options{ValidityDays: cfg.estValidityDays})
+	}
+
+	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler)
 	errCh := make(chan error, 2)
 	go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 
@@ -391,7 +426,7 @@ func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) 
 	}
 }
 
-func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, log *slog.Logger) (workflow.Runner, error) {
+func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, log *slog.Logger) (workflow.Runner, error) {
 	if strings.EqualFold(cfg.temporalMode, "off") {
 		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, log), nil
 	}
@@ -405,10 +440,16 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 		TLSKey:           cfg.temporalTLSKey,
 		TLSCA:            cfg.temporalTLSCA,
 		MaintainInterval: cfg.maintainInterval,
+		DB:               sqldb,
+		BackupDir:        cfg.backupDir,
+		BackupInterval:   cfg.backupInterval,
+		BackupKeep:       cfg.backupKeep,
+		AlertWebhook:     cfg.alertWebhook,
+		AlertWindow:      cfg.alertWindow,
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler http.Handler) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiSrv := api.New(engine, authMgr, api.Options{
@@ -417,9 +458,14 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		RateLimit:   true,
 	})
 	handler := apiSrv.Mount(mux)
-	if acmeHandler != nil {
+	if acmeHandler != nil || estHandler != nil {
 		outer := http.NewServeMux()
-		outer.Handle("/acme/", acmeHandler)
+		if acmeHandler != nil {
+			outer.Handle("/acme/", acmeHandler)
+		}
+		if estHandler != nil {
+			outer.Handle("/.well-known/est/", estHandler)
+		}
 		outer.Handle("/", handler)
 		handler = outer
 	}
@@ -442,7 +488,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 
 func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
 	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
-	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled)
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
 	var err error
 	if hasTLS {
 		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)

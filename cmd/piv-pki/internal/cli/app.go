@@ -152,6 +152,8 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.serveCmd(),
 		a.revokeCmd(),
 		a.crlCmd(),
+		a.sshCmd(),
+		a.trustCmd(),
 		a.readersCmd(),
 		a.configCmd(),
 	)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,6 +32,12 @@ type Config struct {
 	TLSKey           string        // optional client TLS key for external mode
 	TLSCA            string        // optional root CA cert for external mode
 	MaintainInterval time.Duration // periodic maintenance schedule interval
+	DB               *sql.DB       // SQLite handle for online BackupWorkflow
+	BackupDir        string        // optional directory for automated SQLite backups
+	BackupInterval   time.Duration // default 24h
+	BackupKeep       int           // default 7
+	AlertWebhook     string        // optional webhook URL for expiry notifications
+	AlertWindow      time.Duration // default 14d
 }
 
 // Runtime owns the optional embedded Temporal server, SDK client, and worker.
@@ -111,7 +118,16 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 	w.RegisterWorkflow(MaintainWorkflow)
 	w.RegisterWorkflow(RegenerateCRLsWorkflow)
 	w.RegisterWorkflow(RotateOCSPWorkflow)
-	w.RegisterActivity(&Activities{Engine: engine})
+	w.RegisterWorkflow(BackupWorkflow)
+	w.RegisterWorkflow(AlertExpiringWorkflow)
+	w.RegisterActivity(&Activities{
+		Engine:       engine,
+		DB:           cfg.DB,
+		BackupDir:    cfg.BackupDir,
+		BackupKeep:   cfg.BackupKeep,
+		AlertWebhook: cfg.AlertWebhook,
+		AlertWindow:  cfg.AlertWindow,
+	})
 
 	if err := w.Start(); err != nil {
 		rt.Stop()
@@ -119,8 +135,22 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 	}
 	rt.worker = w
 
-	if err := ensureMaintainSchedule(ctx, c, interval); err != nil {
-		log.WarnContext(ctx, "failed to ensure Temporal maintenance schedule (will retry on next restart)", "err", err)
+	if err := ensureSchedule(ctx, c, MaintainScheduleID, "piv-pki-maintain-run", MaintainWorkflow, interval); err != nil {
+		log.WarnContext(ctx, "failed to ensure Temporal maintenance schedule", "err", err)
+	}
+	if cfg.BackupDir != "" && cfg.DB != nil {
+		bInt := cfg.BackupInterval
+		if bInt <= 0 {
+			bInt = 24 * time.Hour
+		}
+		if err := ensureSchedule(ctx, c, BackupScheduleID, "piv-pki-backup-run", BackupWorkflow, bInt); err != nil {
+			log.WarnContext(ctx, "failed to ensure Temporal backup schedule", "err", err)
+		}
+	}
+	if cfg.AlertWebhook != "" {
+		if err := ensureSchedule(ctx, c, AlertScheduleID, "piv-pki-alert-run", AlertExpiringWorkflow, 12*time.Hour); err != nil {
+			log.WarnContext(ctx, "failed to ensure Temporal alert schedule", "err", err)
+		}
 	}
 	return rt, nil
 }
@@ -168,16 +198,16 @@ func dialWithRetry(ctx context.Context, addr, ns string, tlsCfg *tls.Config) (cl
 	}
 }
 
-func ensureMaintainSchedule(ctx context.Context, c client.Client, interval time.Duration) error {
+func ensureSchedule(ctx context.Context, c client.Client, scheduleID, workflowID string, wf any, interval time.Duration) error {
 	sc := c.ScheduleClient()
 	_, err := sc.Create(ctx, client.ScheduleOptions{
-		ID: MaintainScheduleID,
+		ID: scheduleID,
 		Spec: client.ScheduleSpec{
 			Intervals: []client.ScheduleIntervalSpec{{Every: interval}},
 		},
 		Action: &client.ScheduleWorkflowAction{
-			ID:        "piv-pki-maintain-run",
-			Workflow:  MaintainWorkflow,
+			ID:        workflowID,
+			Workflow:  wf,
 			TaskQueue: TaskQueue,
 		},
 	})

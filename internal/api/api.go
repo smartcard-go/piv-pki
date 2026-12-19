@@ -79,6 +79,7 @@ var allServices = []string{
 	pivpkiv1connect.EnrollmentServiceName,
 	pivpkiv1connect.CertificateServiceName,
 	pivpkiv1connect.AuditServiceName,
+	pivpkiv1connect.SSHServiceName,
 }
 
 // Options configures optional ConnectRPC server features.
@@ -163,6 +164,7 @@ func (s *Server) ConnectServer() *connect.Server {
 	pivpkiv1connect.RegisterEnrollmentServiceHandler(cs, s)
 	pivpkiv1connect.RegisterCertificateServiceHandler(cs, s)
 	pivpkiv1connect.RegisterAuditServiceHandler(cs, s)
+	pivpkiv1connect.RegisterSSHServiceHandler(cs, s)
 
 	grpchealth.Register(cs, grpchealth.NewStaticChecker(allServices...))
 	if s.opts.Reflect {

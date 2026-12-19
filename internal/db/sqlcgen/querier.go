@@ -28,6 +28,8 @@ type Querier interface {
 	GetEnrollmentTokenByHash(ctx context.Context, tokenHash string) (EnrollmentToken, error)
 	GetEscrowedKey(ctx context.Context, id string) (EscrowedKey, error)
 	GetLatestCRL(ctx context.Context, arg GetLatestCRLParams) (Crl, error)
+	GetSSHAuthority(ctx context.Context, name string) (SshAuthority, error)
+	GetSSHCertificate(ctx context.Context, serial int64) (SshCertificate, error)
 	GetSession(ctx context.Context, tokenHash string) (Session, error)
 	// Settings
 	GetSetting(ctx context.Context, key string) (string, error)
@@ -57,9 +59,15 @@ type Querier interface {
 	InsertEnrollmentToken(ctx context.Context, arg InsertEnrollmentTokenParams) error
 	// Escrowed Keys
 	InsertEscrowedKey(ctx context.Context, arg InsertEscrowedKeyParams) error
+	// SSH Authorities
+	InsertSSHAuthority(ctx context.Context, arg InsertSSHAuthorityParams) error
+	// SSH Certificates
+	InsertSSHCertificate(ctx context.Context, arg InsertSSHCertificateParams) (SshCertificate, error)
 	// Sessions
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
 	ListACMEEABKeys(ctx context.Context) ([]AcmeEabKey, error)
+	// ACME Store Visibility
+	ListACMEStoreByKind(ctx context.Context, kind string) ([]ListACMEStoreByKindRow, error)
 	ListAPITokens(ctx context.Context) ([]ApiToken, error)
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]AuditLog, error)
 	ListAuthorities(ctx context.Context) ([]Authority, error)
@@ -73,6 +81,9 @@ type Querier interface {
 	ListEscrowedKeysByCardholder(ctx context.Context, cardholderID string) ([]EscrowedKey, error)
 	ListLatestCRLs(ctx context.Context) ([]Crl, error)
 	ListRevokedByIssuer(ctx context.Context, issuer string) ([]Certificate, error)
+	ListRevokedSSHCertificates(ctx context.Context) ([]SshCertificate, error)
+	ListSSHAuthorities(ctx context.Context) ([]SshAuthority, error)
+	ListSSHCertificates(ctx context.Context) ([]SshCertificate, error)
 	MarkACMEEABKeyUsed(ctx context.Context, arg MarkACMEEABKeyUsedParams) (int64, error)
 	MarkEnrollmentTokenIssued(ctx context.Context, arg MarkEnrollmentTokenIssuedParams) (int64, error)
 	MarkEnrollmentTokenUsed(ctx context.Context, arg MarkEnrollmentTokenUsedParams) error
@@ -83,6 +94,7 @@ type Querier interface {
 	RevokeCertificate(ctx context.Context, arg RevokeCertificateParams) error
 	RevokeCertificatesByCard(ctx context.Context, arg RevokeCertificatesByCardParams) error
 	RevokeEnrollmentToken(ctx context.Context, arg RevokeEnrollmentTokenParams) error
+	RevokeSSHCertificate(ctx context.Context, arg RevokeSSHCertificateParams) error
 	SetSetting(ctx context.Context, arg SetSettingParams) error
 	SetSettingIfAbsent(ctx context.Context, arg SetSettingIfAbsentParams) (int64, error)
 	TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error

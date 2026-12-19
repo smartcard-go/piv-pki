@@ -403,6 +403,47 @@ func (q *Queries) GetLatestCRL(ctx context.Context, arg GetLatestCRLParams) (Crl
 	return i, err
 }
 
+const getSSHAuthority = `-- name: GetSSHAuthority :one
+SELECT name, role, algorithm, public_key, key_pem, created_at FROM ssh_authorities WHERE name = ?
+`
+
+func (q *Queries) GetSSHAuthority(ctx context.Context, name string) (SshAuthority, error) {
+	row := q.db.QueryRowContext(ctx, getSSHAuthority, name)
+	var i SshAuthority
+	err := row.Scan(
+		&i.Name,
+		&i.Role,
+		&i.Algorithm,
+		&i.PublicKey,
+		&i.KeyPem,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getSSHCertificate = `-- name: GetSSHCertificate :one
+SELECT serial, ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, revoked_at, cert_authorized, created_at FROM ssh_certificates WHERE serial = ?
+`
+
+func (q *Queries) GetSSHCertificate(ctx context.Context, serial int64) (SshCertificate, error) {
+	row := q.db.QueryRowContext(ctx, getSSHCertificate, serial)
+	var i SshCertificate
+	err := row.Scan(
+		&i.Serial,
+		&i.CaName,
+		&i.CertType,
+		&i.KeyID,
+		&i.PrincipalsCsv,
+		&i.PublicKeyFp,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.RevokedAt,
+		&i.CertAuthorized,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getSession = `-- name: GetSession :one
 SELECT token_hash, subject, expires_at, created_at FROM sessions WHERE token_hash = ?
 `
@@ -854,6 +895,81 @@ func (q *Queries) InsertEscrowedKey(ctx context.Context, arg InsertEscrowedKeyPa
 	return err
 }
 
+const insertSSHAuthority = `-- name: InsertSSHAuthority :exec
+INSERT INTO ssh_authorities (name, role, algorithm, public_key, key_pem, created_at)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertSSHAuthorityParams struct {
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Algorithm string `json:"algorithm"`
+	PublicKey string `json:"public_key"`
+	KeyPem    string `json:"key_pem"`
+	CreatedAt string `json:"created_at"`
+}
+
+// SSH Authorities
+func (q *Queries) InsertSSHAuthority(ctx context.Context, arg InsertSSHAuthorityParams) error {
+	_, err := q.db.ExecContext(ctx, insertSSHAuthority,
+		arg.Name,
+		arg.Role,
+		arg.Algorithm,
+		arg.PublicKey,
+		arg.KeyPem,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertSSHCertificate = `-- name: InsertSSHCertificate :one
+INSERT INTO ssh_certificates (ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, cert_authorized, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING serial, ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, revoked_at, cert_authorized, created_at
+`
+
+type InsertSSHCertificateParams struct {
+	CaName         string `json:"ca_name"`
+	CertType       string `json:"cert_type"`
+	KeyID          string `json:"key_id"`
+	PrincipalsCsv  string `json:"principals_csv"`
+	PublicKeyFp    string `json:"public_key_fp"`
+	ValidAfter     string `json:"valid_after"`
+	ValidBefore    string `json:"valid_before"`
+	CertAuthorized string `json:"cert_authorized"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// SSH Certificates
+func (q *Queries) InsertSSHCertificate(ctx context.Context, arg InsertSSHCertificateParams) (SshCertificate, error) {
+	row := q.db.QueryRowContext(ctx, insertSSHCertificate,
+		arg.CaName,
+		arg.CertType,
+		arg.KeyID,
+		arg.PrincipalsCsv,
+		arg.PublicKeyFp,
+		arg.ValidAfter,
+		arg.ValidBefore,
+		arg.CertAuthorized,
+		arg.CreatedAt,
+	)
+	var i SshCertificate
+	err := row.Scan(
+		&i.Serial,
+		&i.CaName,
+		&i.CertType,
+		&i.KeyID,
+		&i.PrincipalsCsv,
+		&i.PublicKeyFp,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.RevokedAt,
+		&i.CertAuthorized,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (token_hash, subject, expires_at, created_at)
 VALUES (?, ?, ?, ?)
@@ -898,6 +1014,39 @@ func (q *Queries) ListACMEEABKeys(ctx context.Context) ([]AcmeEabKey, error) {
 			&i.RevokedAt,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listACMEStoreByKind = `-- name: ListACMEStoreByKind :many
+SELECT id, data FROM acme_store_kv WHERE kind = ? ORDER BY seq DESC LIMIT 200
+`
+
+type ListACMEStoreByKindRow struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data"`
+}
+
+// ACME Store Visibility
+func (q *Queries) ListACMEStoreByKind(ctx context.Context, kind string) ([]ListACMEStoreByKindRow, error) {
+	rows, err := q.db.QueryContext(ctx, listACMEStoreByKind, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListACMEStoreByKindRow
+	for rows.Next() {
+		var i ListACMEStoreByKindRow
+		if err := rows.Scan(&i.ID, &i.Data); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1435,6 +1584,118 @@ func (q *Queries) ListRevokedByIssuer(ctx context.Context, issuer string) ([]Cer
 	return items, nil
 }
 
+const listRevokedSSHCertificates = `-- name: ListRevokedSSHCertificates :many
+SELECT serial, ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, revoked_at, cert_authorized, created_at FROM ssh_certificates WHERE revoked_at IS NOT NULL ORDER BY serial ASC
+`
+
+func (q *Queries) ListRevokedSSHCertificates(ctx context.Context) ([]SshCertificate, error) {
+	rows, err := q.db.QueryContext(ctx, listRevokedSSHCertificates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SshCertificate
+	for rows.Next() {
+		var i SshCertificate
+		if err := rows.Scan(
+			&i.Serial,
+			&i.CaName,
+			&i.CertType,
+			&i.KeyID,
+			&i.PrincipalsCsv,
+			&i.PublicKeyFp,
+			&i.ValidAfter,
+			&i.ValidBefore,
+			&i.RevokedAt,
+			&i.CertAuthorized,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSSHAuthorities = `-- name: ListSSHAuthorities :many
+SELECT name, role, algorithm, public_key, key_pem, created_at FROM ssh_authorities ORDER BY name ASC
+`
+
+func (q *Queries) ListSSHAuthorities(ctx context.Context) ([]SshAuthority, error) {
+	rows, err := q.db.QueryContext(ctx, listSSHAuthorities)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SshAuthority
+	for rows.Next() {
+		var i SshAuthority
+		if err := rows.Scan(
+			&i.Name,
+			&i.Role,
+			&i.Algorithm,
+			&i.PublicKey,
+			&i.KeyPem,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSSHCertificates = `-- name: ListSSHCertificates :many
+SELECT serial, ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, revoked_at, cert_authorized, created_at FROM ssh_certificates ORDER BY serial DESC LIMIT 200
+`
+
+func (q *Queries) ListSSHCertificates(ctx context.Context) ([]SshCertificate, error) {
+	rows, err := q.db.QueryContext(ctx, listSSHCertificates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SshCertificate
+	for rows.Next() {
+		var i SshCertificate
+		if err := rows.Scan(
+			&i.Serial,
+			&i.CaName,
+			&i.CertType,
+			&i.KeyID,
+			&i.PrincipalsCsv,
+			&i.PublicKeyFp,
+			&i.ValidAfter,
+			&i.ValidBefore,
+			&i.RevokedAt,
+			&i.CertAuthorized,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markACMEEABKeyUsed = `-- name: MarkACMEEABKeyUsed :execrows
 UPDATE acme_eab_keys SET used_at = ? WHERE kid = ? AND used_at IS NULL AND revoked_at IS NULL
 `
@@ -1581,6 +1842,20 @@ type RevokeEnrollmentTokenParams struct {
 
 func (q *Queries) RevokeEnrollmentToken(ctx context.Context, arg RevokeEnrollmentTokenParams) error {
 	_, err := q.db.ExecContext(ctx, revokeEnrollmentToken, arg.RevokedAt, arg.ID)
+	return err
+}
+
+const revokeSSHCertificate = `-- name: RevokeSSHCertificate :exec
+UPDATE ssh_certificates SET revoked_at = ? WHERE serial = ? AND revoked_at IS NULL
+`
+
+type RevokeSSHCertificateParams struct {
+	RevokedAt sql.NullString `json:"revoked_at"`
+	Serial    int64          `json:"serial"`
+}
+
+func (q *Queries) RevokeSSHCertificate(ctx context.Context, arg RevokeSSHCertificateParams) error {
+	_, err := q.db.ExecContext(ctx, revokeSSHCertificate, arg.RevokedAt, arg.Serial)
 	return err
 }
 

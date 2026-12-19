@@ -259,3 +259,37 @@ SELECT * FROM acme_authorizations WHERE id = ?;
 
 -- name: UpdateACMEAuthorization :exec
 UPDATE acme_authorizations SET status = ?, challenges_json = ? WHERE id = ?;
+
+-- ACME Store Visibility
+-- name: ListACMEStoreByKind :many
+SELECT id, data FROM acme_store_kv WHERE kind = ? ORDER BY seq DESC LIMIT 200;
+
+-- SSH Authorities
+-- name: InsertSSHAuthority :exec
+INSERT INTO ssh_authorities (name, role, algorithm, public_key, key_pem, created_at)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GetSSHAuthority :one
+SELECT * FROM ssh_authorities WHERE name = ?;
+
+-- name: ListSSHAuthorities :many
+SELECT * FROM ssh_authorities ORDER BY name ASC;
+
+-- SSH Certificates
+-- name: InsertSSHCertificate :one
+INSERT INTO ssh_certificates (ca_name, cert_type, key_id, principals_csv, public_key_fp, valid_after, valid_before, cert_authorized, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: GetSSHCertificate :one
+SELECT * FROM ssh_certificates WHERE serial = ?;
+
+-- name: ListSSHCertificates :many
+SELECT * FROM ssh_certificates ORDER BY serial DESC LIMIT 200;
+
+-- name: ListRevokedSSHCertificates :many
+SELECT * FROM ssh_certificates WHERE revoked_at IS NOT NULL ORDER BY serial ASC;
+
+-- name: RevokeSSHCertificate :exec
+UPDATE ssh_certificates SET revoked_at = ? WHERE serial = ? AND revoked_at IS NULL;
+

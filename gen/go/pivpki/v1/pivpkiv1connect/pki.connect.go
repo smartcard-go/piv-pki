@@ -26,6 +26,8 @@ const (
 	CertificateServiceName = "pivpki.v1.CertificateService"
 	// AuditServiceName is the fully-qualified name of the AuditService service.
 	AuditServiceName = "pivpki.v1.AuditService"
+	// SSHServiceName is the fully-qualified name of the SSHService service.
+	SSHServiceName = "pivpki.v1.SSHService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -87,6 +89,11 @@ const (
 	// PKIServiceRevokeACMEEABKeyProcedure is the procedure name of the PKIService's RevokeACMEEABKey
 	// RPC.
 	PKIServiceRevokeACMEEABKeyProcedure = "/pivpki.v1.PKIService/RevokeACMEEABKey"
+	// PKIServiceListACMEAccountsProcedure is the procedure name of the PKIService's ListACMEAccounts
+	// RPC.
+	PKIServiceListACMEAccountsProcedure = "/pivpki.v1.PKIService/ListACMEAccounts"
+	// PKIServiceListACMEOrdersProcedure is the procedure name of the PKIService's ListACMEOrders RPC.
+	PKIServiceListACMEOrdersProcedure = "/pivpki.v1.PKIService/ListACMEOrders"
 	// CardholderServiceListCardholdersProcedure is the procedure name of the CardholderService's
 	// ListCardholders RPC.
 	CardholderServiceListCardholdersProcedure = "/pivpki.v1.CardholderService/ListCardholders"
@@ -153,6 +160,19 @@ const (
 	CertificateServiceIssueCSRProcedure = "/pivpki.v1.CertificateService/IssueCSR"
 	// AuditServiceListAuditLogsProcedure is the procedure name of the AuditService's ListAuditLogs RPC.
 	AuditServiceListAuditLogsProcedure = "/pivpki.v1.AuditService/ListAuditLogs"
+	// SSHServiceListSSHAuthoritiesProcedure is the procedure name of the SSHService's
+	// ListSSHAuthorities RPC.
+	SSHServiceListSSHAuthoritiesProcedure = "/pivpki.v1.SSHService/ListSSHAuthorities"
+	// SSHServiceInitSSHCAProcedure is the procedure name of the SSHService's InitSSHCA RPC.
+	SSHServiceInitSSHCAProcedure = "/pivpki.v1.SSHService/InitSSHCA"
+	// SSHServiceSignSSHKeyProcedure is the procedure name of the SSHService's SignSSHKey RPC.
+	SSHServiceSignSSHKeyProcedure = "/pivpki.v1.SSHService/SignSSHKey"
+	// SSHServiceListSSHCertificatesProcedure is the procedure name of the SSHService's
+	// ListSSHCertificates RPC.
+	SSHServiceListSSHCertificatesProcedure = "/pivpki.v1.SSHService/ListSSHCertificates"
+	// SSHServiceRevokeSSHCertificateProcedure is the procedure name of the SSHService's
+	// RevokeSSHCertificate RPC.
+	SSHServiceRevokeSSHCertificateProcedure = "/pivpki.v1.SSHService/RevokeSSHCertificate"
 )
 
 var (
@@ -566,6 +586,20 @@ var (
 			Procedure:  PKIServiceRevokeACMEEABKeyProcedure,
 		}
 	})
+	pKIServiceListACMEAccountsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("ListACMEAccounts"),
+			Procedure:  PKIServiceListACMEAccountsProcedure,
+		}
+	})
+	pKIServiceListACMEOrdersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("ListACMEOrders"),
+			Procedure:  PKIServiceListACMEOrdersProcedure,
+		}
+	})
 )
 
 // PKIServiceClient is a client for the pivpki.v1.PKIService service.
@@ -585,6 +619,8 @@ type PKIServiceClient interface {
 	ListACMEEABKeys(context.Context, *v1.Empty) (*v1.ListACMEEABKeysResponse, error)
 	CreateACMEEABKey(context.Context, *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error)
 	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
+	ListACMEAccounts(context.Context, *v1.Empty) (*v1.ListACMEAccountsResponse, error)
+	ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error)
 }
 
 // NewPKIServiceClient constructs a client for the pivpki.v1.PKIService service. Multiple service
@@ -610,6 +646,8 @@ type PKIServiceHandler interface {
 	ListACMEEABKeys(context.Context, *v1.Empty) (*v1.ListACMEEABKeysResponse, error)
 	CreateACMEEABKey(context.Context, *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error)
 	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
+	ListACMEAccounts(context.Context, *v1.Empty) (*v1.ListACMEAccountsResponse, error)
+	ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error)
 }
 
 // RegisterPKIServiceHandler registers svc as the pivpki.v1.PKIService implementation on server.
@@ -631,6 +669,8 @@ func RegisterPKIServiceHandler(server *connect.Server, svc PKIServiceHandler) {
 		connect.Method{Spec: pKIServiceListACMEEABKeysSpec(), Handler: adapter.listACMEEABKeys},
 		connect.Method{Spec: pKIServiceCreateACMEEABKeySpec(), Handler: adapter.createACMEEABKey},
 		connect.Method{Spec: pKIServiceRevokeACMEEABKeySpec(), Handler: adapter.revokeACMEEABKey},
+		connect.Method{Spec: pKIServiceListACMEAccountsSpec(), Handler: adapter.listACMEAccounts},
+		connect.Method{Spec: pKIServiceListACMEOrdersSpec(), Handler: adapter.listACMEOrders},
 	)
 }
 
@@ -695,6 +735,14 @@ func (UnimplementedPKIServiceHandler) CreateACMEEABKey(context.Context, *v1.Crea
 
 func (UnimplementedPKIServiceHandler) RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.RevokeACMEEABKey is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) ListACMEAccounts(context.Context, *v1.Empty) (*v1.ListACMEAccountsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ListACMEAccounts is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ListACMEOrders is not implemented")
 }
 
 type pKIServiceClient struct {
@@ -816,6 +864,22 @@ func (c *pKIServiceClient) CreateACMEEABKey(ctx context.Context, req *v1.CreateA
 func (c *pKIServiceClient) RevokeACMEEABKey(ctx context.Context, req *v1.IDRequest) (*v1.Empty, error) {
 	var res v1.Empty
 	if err := c.client.CallUnary(ctx, pKIServiceRevokeACMEEABKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) ListACMEAccounts(ctx context.Context, req *v1.Empty) (*v1.ListACMEAccountsResponse, error) {
+	var res v1.ListACMEAccountsResponse
+	if err := c.client.CallUnary(ctx, pKIServiceListACMEAccountsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) ListACMEOrders(ctx context.Context, req *v1.Empty) (*v1.ListACMEOrdersResponse, error) {
+	var res v1.ListACMEOrdersResponse
+	if err := c.client.CallUnary(ctx, pKIServiceListACMEOrdersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -997,6 +1061,30 @@ func (h pKIServiceHandler) revokeACMEEABKey(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.RevokeACMEEABKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) listACMEAccounts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListACMEAccounts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) listACMEOrders(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListACMEOrders(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1981,6 +2069,209 @@ func (h auditServiceHandler) listAuditLogs(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.ListAuditLogs(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	sSHServiceListSSHAuthoritiesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SSHService").Methods().ByName("ListSSHAuthorities"),
+			Procedure:  SSHServiceListSSHAuthoritiesProcedure,
+		}
+	})
+	sSHServiceInitSSHCASpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SSHService").Methods().ByName("InitSSHCA"),
+			Procedure:  SSHServiceInitSSHCAProcedure,
+		}
+	})
+	sSHServiceSignSSHKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SSHService").Methods().ByName("SignSSHKey"),
+			Procedure:  SSHServiceSignSSHKeyProcedure,
+		}
+	})
+	sSHServiceListSSHCertificatesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SSHService").Methods().ByName("ListSSHCertificates"),
+			Procedure:  SSHServiceListSSHCertificatesProcedure,
+		}
+	})
+	sSHServiceRevokeSSHCertificateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("SSHService").Methods().ByName("RevokeSSHCertificate"),
+			Procedure:  SSHServiceRevokeSSHCertificateProcedure,
+		}
+	})
+)
+
+// SSHServiceClient is a client for the pivpki.v1.SSHService service.
+type SSHServiceClient interface {
+	ListSSHAuthorities(context.Context, *v1.Empty) (*v1.ListSSHAuthoritiesResponse, error)
+	InitSSHCA(context.Context, *v1.InitSSHCARequest) (*v1.SSHAuthority, error)
+	SignSSHKey(context.Context, *v1.SignSSHKeyRequest) (*v1.SSHCertificate, error)
+	ListSSHCertificates(context.Context, *v1.ListSSHCertificatesRequest) (*v1.ListSSHCertificatesResponse, error)
+	RevokeSSHCertificate(context.Context, *v1.RevokeSSHCertificateRequest) (*v1.SSHCertificate, error)
+}
+
+// NewSSHServiceClient constructs a client for the pivpki.v1.SSHService service. Multiple service
+// clients may share a single connect.Client.
+func NewSSHServiceClient(client *connect.Client) SSHServiceClient {
+	return &sSHServiceClient{client: client}
+}
+
+// SSHServiceHandler is an implementation of the pivpki.v1.SSHService service.
+type SSHServiceHandler interface {
+	ListSSHAuthorities(context.Context, *v1.Empty) (*v1.ListSSHAuthoritiesResponse, error)
+	InitSSHCA(context.Context, *v1.InitSSHCARequest) (*v1.SSHAuthority, error)
+	SignSSHKey(context.Context, *v1.SignSSHKeyRequest) (*v1.SSHCertificate, error)
+	ListSSHCertificates(context.Context, *v1.ListSSHCertificatesRequest) (*v1.ListSSHCertificatesResponse, error)
+	RevokeSSHCertificate(context.Context, *v1.RevokeSSHCertificateRequest) (*v1.SSHCertificate, error)
+}
+
+// RegisterSSHServiceHandler registers svc as the pivpki.v1.SSHService implementation on server.
+func RegisterSSHServiceHandler(server *connect.Server, svc SSHServiceHandler) {
+	adapter := sSHServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: sSHServiceListSSHAuthoritiesSpec(), Handler: adapter.listSSHAuthorities},
+		connect.Method{Spec: sSHServiceInitSSHCASpec(), Handler: adapter.initSSHCA},
+		connect.Method{Spec: sSHServiceSignSSHKeySpec(), Handler: adapter.signSSHKey},
+		connect.Method{Spec: sSHServiceListSSHCertificatesSpec(), Handler: adapter.listSSHCertificates},
+		connect.Method{Spec: sSHServiceRevokeSSHCertificateSpec(), Handler: adapter.revokeSSHCertificate},
+	)
+}
+
+// UnimplementedSSHServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedSSHServiceHandler struct{}
+
+func (UnimplementedSSHServiceHandler) ListSSHAuthorities(context.Context, *v1.Empty) (*v1.ListSSHAuthoritiesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SSHService.ListSSHAuthorities is not implemented")
+}
+
+func (UnimplementedSSHServiceHandler) InitSSHCA(context.Context, *v1.InitSSHCARequest) (*v1.SSHAuthority, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SSHService.InitSSHCA is not implemented")
+}
+
+func (UnimplementedSSHServiceHandler) SignSSHKey(context.Context, *v1.SignSSHKeyRequest) (*v1.SSHCertificate, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SSHService.SignSSHKey is not implemented")
+}
+
+func (UnimplementedSSHServiceHandler) ListSSHCertificates(context.Context, *v1.ListSSHCertificatesRequest) (*v1.ListSSHCertificatesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SSHService.ListSSHCertificates is not implemented")
+}
+
+func (UnimplementedSSHServiceHandler) RevokeSSHCertificate(context.Context, *v1.RevokeSSHCertificateRequest) (*v1.SSHCertificate, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.SSHService.RevokeSSHCertificate is not implemented")
+}
+
+type sSHServiceClient struct {
+	client *connect.Client
+}
+
+func (c *sSHServiceClient) ListSSHAuthorities(ctx context.Context, req *v1.Empty) (*v1.ListSSHAuthoritiesResponse, error) {
+	var res v1.ListSSHAuthoritiesResponse
+	if err := c.client.CallUnary(ctx, sSHServiceListSSHAuthoritiesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHServiceClient) InitSSHCA(ctx context.Context, req *v1.InitSSHCARequest) (*v1.SSHAuthority, error) {
+	var res v1.SSHAuthority
+	if err := c.client.CallUnary(ctx, sSHServiceInitSSHCASpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHServiceClient) SignSSHKey(ctx context.Context, req *v1.SignSSHKeyRequest) (*v1.SSHCertificate, error) {
+	var res v1.SSHCertificate
+	if err := c.client.CallUnary(ctx, sSHServiceSignSSHKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHServiceClient) ListSSHCertificates(ctx context.Context, req *v1.ListSSHCertificatesRequest) (*v1.ListSSHCertificatesResponse, error) {
+	var res v1.ListSSHCertificatesResponse
+	if err := c.client.CallUnary(ctx, sSHServiceListSSHCertificatesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHServiceClient) RevokeSSHCertificate(ctx context.Context, req *v1.RevokeSSHCertificateRequest) (*v1.SSHCertificate, error) {
+	var res v1.SSHCertificate
+	if err := c.client.CallUnary(ctx, sSHServiceRevokeSSHCertificateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type sSHServiceHandler struct{ svc SSHServiceHandler }
+
+func (h sSHServiceHandler) listSSHAuthorities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSSHAuthorities(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHServiceHandler) initSSHCA(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InitSSHCARequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.InitSSHCA(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHServiceHandler) signSSHKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignSSHKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SignSSHKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHServiceHandler) listSSHCertificates(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSSHCertificatesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSSHCertificates(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHServiceHandler) revokeSSHCertificate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevokeSSHCertificateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeSSHCertificate(ctx, &req)
 	if err != nil {
 		return err
 	}
