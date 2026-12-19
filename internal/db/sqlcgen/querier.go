@@ -14,6 +14,11 @@ type Querier interface {
 	DeleteCardholder(ctx context.Context, id string) error
 	DeleteExpiredSessions(ctx context.Context, expiresAt string) error
 	DeleteSession(ctx context.Context, tokenHash string) error
+	GetACMEAccount(ctx context.Context, id string) (AcmeAccount, error)
+	GetACMEAccountByThumbprint(ctx context.Context, jwkThumbprint string) (AcmeAccount, error)
+	GetACMEAuthorization(ctx context.Context, id string) (AcmeAuthorization, error)
+	GetACMEEABKey(ctx context.Context, kid string) (AcmeEabKey, error)
+	GetACMEOrder(ctx context.Context, id string) (AcmeOrder, error)
 	GetAPITokenByHash(ctx context.Context, tokenHash string) (ApiToken, error)
 	GetAuthority(ctx context.Context, name string) (Authority, error)
 	GetCard(ctx context.Context, cardUuid string) (Card, error)
@@ -26,6 +31,14 @@ type Querier interface {
 	GetSession(ctx context.Context, tokenHash string) (Session, error)
 	// Settings
 	GetSetting(ctx context.Context, key string) (string, error)
+	// ACME Accounts
+	InsertACMEAccount(ctx context.Context, arg InsertACMEAccountParams) error
+	// ACME Authorizations
+	InsertACMEAuthorization(ctx context.Context, arg InsertACMEAuthorizationParams) error
+	// ACME EAB Keys
+	InsertACMEEABKey(ctx context.Context, arg InsertACMEEABKeyParams) error
+	// ACME Orders
+	InsertACMEOrder(ctx context.Context, arg InsertACMEOrderParams) error
 	// API Tokens
 	InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) error
 	// Audit Logs
@@ -46,6 +59,7 @@ type Querier interface {
 	InsertEscrowedKey(ctx context.Context, arg InsertEscrowedKeyParams) error
 	// Sessions
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
+	ListACMEEABKeys(ctx context.Context) ([]AcmeEabKey, error)
 	ListAPITokens(ctx context.Context) ([]ApiToken, error)
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]AuditLog, error)
 	ListAuthorities(ctx context.Context) ([]Authority, error)
@@ -59,9 +73,11 @@ type Querier interface {
 	ListEscrowedKeysByCardholder(ctx context.Context, cardholderID string) ([]EscrowedKey, error)
 	ListLatestCRLs(ctx context.Context) ([]Crl, error)
 	ListRevokedByIssuer(ctx context.Context, issuer string) ([]Certificate, error)
+	MarkACMEEABKeyUsed(ctx context.Context, arg MarkACMEEABKeyUsedParams) (int64, error)
 	MarkEnrollmentTokenIssued(ctx context.Context, arg MarkEnrollmentTokenIssuedParams) (int64, error)
 	MarkEnrollmentTokenUsed(ctx context.Context, arg MarkEnrollmentTokenUsedParams) error
 	MarkEscrowedKeyRecovered(ctx context.Context, arg MarkEscrowedKeyRecoveredParams) error
+	RevokeACMEEABKey(ctx context.Context, arg RevokeACMEEABKeyParams) error
 	RevokeAPIToken(ctx context.Context, arg RevokeAPITokenParams) error
 	RevokeAuthority(ctx context.Context, arg RevokeAuthorityParams) error
 	RevokeCertificate(ctx context.Context, arg RevokeCertificateParams) error
@@ -70,6 +86,9 @@ type Querier interface {
 	SetSetting(ctx context.Context, arg SetSettingParams) error
 	SetSettingIfAbsent(ctx context.Context, arg SetSettingIfAbsentParams) (int64, error)
 	TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error
+	UpdateACMEAccountStatus(ctx context.Context, arg UpdateACMEAccountStatusParams) error
+	UpdateACMEAuthorization(ctx context.Context, arg UpdateACMEAuthorizationParams) error
+	UpdateACMEOrderStatus(ctx context.Context, arg UpdateACMEOrderStatusParams) error
 	UpdateAuthorityCRLNumber(ctx context.Context, arg UpdateAuthorityCRLNumberParams) error
 	UpdateAuthorityCert(ctx context.Context, arg UpdateAuthorityCertParams) error
 	UpdateCardActivated(ctx context.Context, arg UpdateCardActivatedParams) error

@@ -179,3 +179,13 @@ func toProtoAudit(l *sqlcgen.AuditLog) *v1.AuditLog {
 		CreatedAt:  l.CreatedAt,
 	}
 }
+
+func toProtoACMEEABKey(k *sqlcgen.AcmeEabKey) *v1.ACMEEABKey {
+	return &v1.ACMEEABKey{
+		Kid:       k.Kid,
+		Name:      k.Name,
+		UsedAt:    k.UsedAt.String,
+		RevokedAt: k.RevokedAt.String,
+		CreatedAt: k.CreatedAt,
+	}
+}

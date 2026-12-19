@@ -8,6 +8,48 @@ import (
 	"database/sql"
 )
 
+type AcmeAccount struct {
+	ID            string `json:"id"`
+	JwkThumbprint string `json:"jwk_thumbprint"`
+	JwkJson       string `json:"jwk_json"`
+	ContactJson   string `json:"contact_json"`
+	EabKid        string `json:"eab_kid"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at"`
+}
+
+type AcmeAuthorization struct {
+	ID              string `json:"id"`
+	AccountID       string `json:"account_id"`
+	OrderID         string `json:"order_id"`
+	IdentifierType  string `json:"identifier_type"`
+	IdentifierValue string `json:"identifier_value"`
+	Status          string `json:"status"`
+	ChallengesJson  string `json:"challenges_json"`
+	ExpiresAt       string `json:"expires_at"`
+	CreatedAt       string `json:"created_at"`
+}
+
+type AcmeEabKey struct {
+	Kid        string         `json:"kid"`
+	Name       string         `json:"name"`
+	HmacKeyB64 string         `json:"hmac_key_b64"`
+	UsedAt     sql.NullString `json:"used_at"`
+	RevokedAt  sql.NullString `json:"revoked_at"`
+	CreatedAt  string         `json:"created_at"`
+}
+
+type AcmeOrder struct {
+	ID              string `json:"id"`
+	AccountID       string `json:"account_id"`
+	Status          string `json:"status"`
+	IdentifiersJson string `json:"identifiers_json"`
+	AuthzIdsJson    string `json:"authz_ids_json"`
+	CertSerial      string `json:"cert_serial"`
+	ExpiresAt       string `json:"expires_at"`
+	CreatedAt       string `json:"created_at"`
+}
+
 type ApiToken struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`

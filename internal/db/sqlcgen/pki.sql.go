@@ -85,6 +85,103 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
+const getACMEAccount = `-- name: GetACMEAccount :one
+SELECT id, jwk_thumbprint, jwk_json, contact_json, eab_kid, status, created_at FROM acme_accounts WHERE id = ?
+`
+
+func (q *Queries) GetACMEAccount(ctx context.Context, id string) (AcmeAccount, error) {
+	row := q.db.QueryRowContext(ctx, getACMEAccount, id)
+	var i AcmeAccount
+	err := row.Scan(
+		&i.ID,
+		&i.JwkThumbprint,
+		&i.JwkJson,
+		&i.ContactJson,
+		&i.EabKid,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getACMEAccountByThumbprint = `-- name: GetACMEAccountByThumbprint :one
+SELECT id, jwk_thumbprint, jwk_json, contact_json, eab_kid, status, created_at FROM acme_accounts WHERE jwk_thumbprint = ?
+`
+
+func (q *Queries) GetACMEAccountByThumbprint(ctx context.Context, jwkThumbprint string) (AcmeAccount, error) {
+	row := q.db.QueryRowContext(ctx, getACMEAccountByThumbprint, jwkThumbprint)
+	var i AcmeAccount
+	err := row.Scan(
+		&i.ID,
+		&i.JwkThumbprint,
+		&i.JwkJson,
+		&i.ContactJson,
+		&i.EabKid,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getACMEAuthorization = `-- name: GetACMEAuthorization :one
+SELECT id, account_id, order_id, identifier_type, identifier_value, status, challenges_json, expires_at, created_at FROM acme_authorizations WHERE id = ?
+`
+
+func (q *Queries) GetACMEAuthorization(ctx context.Context, id string) (AcmeAuthorization, error) {
+	row := q.db.QueryRowContext(ctx, getACMEAuthorization, id)
+	var i AcmeAuthorization
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrderID,
+		&i.IdentifierType,
+		&i.IdentifierValue,
+		&i.Status,
+		&i.ChallengesJson,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getACMEEABKey = `-- name: GetACMEEABKey :one
+SELECT kid, name, hmac_key_b64, used_at, revoked_at, created_at FROM acme_eab_keys WHERE kid = ?
+`
+
+func (q *Queries) GetACMEEABKey(ctx context.Context, kid string) (AcmeEabKey, error) {
+	row := q.db.QueryRowContext(ctx, getACMEEABKey, kid)
+	var i AcmeEabKey
+	err := row.Scan(
+		&i.Kid,
+		&i.Name,
+		&i.HmacKeyB64,
+		&i.UsedAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getACMEOrder = `-- name: GetACMEOrder :one
+SELECT id, account_id, status, identifiers_json, authz_ids_json, cert_serial, expires_at, created_at FROM acme_orders WHERE id = ?
+`
+
+func (q *Queries) GetACMEOrder(ctx context.Context, id string) (AcmeOrder, error) {
+	row := q.db.QueryRowContext(ctx, getACMEOrder, id)
+	var i AcmeOrder
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Status,
+		&i.IdentifiersJson,
+		&i.AuthzIdsJson,
+		&i.CertSerial,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getAPITokenByHash = `-- name: GetAPITokenByHash :one
 SELECT id, name, token_hash, prefix, last_used_at, expires_at, revoked_at, created_at FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL
 `
@@ -332,6 +429,122 @@ func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
 	var value string
 	err := row.Scan(&value)
 	return value, err
+}
+
+const insertACMEAccount = `-- name: InsertACMEAccount :exec
+INSERT INTO acme_accounts (id, jwk_thumbprint, jwk_json, contact_json, eab_kid, status, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertACMEAccountParams struct {
+	ID            string `json:"id"`
+	JwkThumbprint string `json:"jwk_thumbprint"`
+	JwkJson       string `json:"jwk_json"`
+	ContactJson   string `json:"contact_json"`
+	EabKid        string `json:"eab_kid"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at"`
+}
+
+// ACME Accounts
+func (q *Queries) InsertACMEAccount(ctx context.Context, arg InsertACMEAccountParams) error {
+	_, err := q.db.ExecContext(ctx, insertACMEAccount,
+		arg.ID,
+		arg.JwkThumbprint,
+		arg.JwkJson,
+		arg.ContactJson,
+		arg.EabKid,
+		arg.Status,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertACMEAuthorization = `-- name: InsertACMEAuthorization :exec
+INSERT INTO acme_authorizations (id, account_id, order_id, identifier_type, identifier_value, status, challenges_json, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertACMEAuthorizationParams struct {
+	ID              string `json:"id"`
+	AccountID       string `json:"account_id"`
+	OrderID         string `json:"order_id"`
+	IdentifierType  string `json:"identifier_type"`
+	IdentifierValue string `json:"identifier_value"`
+	Status          string `json:"status"`
+	ChallengesJson  string `json:"challenges_json"`
+	ExpiresAt       string `json:"expires_at"`
+	CreatedAt       string `json:"created_at"`
+}
+
+// ACME Authorizations
+func (q *Queries) InsertACMEAuthorization(ctx context.Context, arg InsertACMEAuthorizationParams) error {
+	_, err := q.db.ExecContext(ctx, insertACMEAuthorization,
+		arg.ID,
+		arg.AccountID,
+		arg.OrderID,
+		arg.IdentifierType,
+		arg.IdentifierValue,
+		arg.Status,
+		arg.ChallengesJson,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertACMEEABKey = `-- name: InsertACMEEABKey :exec
+INSERT INTO acme_eab_keys (kid, name, hmac_key_b64, created_at)
+VALUES (?, ?, ?, ?)
+`
+
+type InsertACMEEABKeyParams struct {
+	Kid        string `json:"kid"`
+	Name       string `json:"name"`
+	HmacKeyB64 string `json:"hmac_key_b64"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// ACME EAB Keys
+func (q *Queries) InsertACMEEABKey(ctx context.Context, arg InsertACMEEABKeyParams) error {
+	_, err := q.db.ExecContext(ctx, insertACMEEABKey,
+		arg.Kid,
+		arg.Name,
+		arg.HmacKeyB64,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertACMEOrder = `-- name: InsertACMEOrder :exec
+INSERT INTO acme_orders (id, account_id, status, identifiers_json, authz_ids_json, cert_serial, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertACMEOrderParams struct {
+	ID              string `json:"id"`
+	AccountID       string `json:"account_id"`
+	Status          string `json:"status"`
+	IdentifiersJson string `json:"identifiers_json"`
+	AuthzIdsJson    string `json:"authz_ids_json"`
+	CertSerial      string `json:"cert_serial"`
+	ExpiresAt       string `json:"expires_at"`
+	CreatedAt       string `json:"created_at"`
+}
+
+// ACME Orders
+func (q *Queries) InsertACMEOrder(ctx context.Context, arg InsertACMEOrderParams) error {
+	_, err := q.db.ExecContext(ctx, insertACMEOrder,
+		arg.ID,
+		arg.AccountID,
+		arg.Status,
+		arg.IdentifiersJson,
+		arg.AuthzIdsJson,
+		arg.CertSerial,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const insertAPIToken = `-- name: InsertAPIToken :exec
@@ -662,6 +875,40 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listACMEEABKeys = `-- name: ListACMEEABKeys :many
+SELECT kid, name, hmac_key_b64, used_at, revoked_at, created_at FROM acme_eab_keys ORDER BY created_at DESC
+`
+
+func (q *Queries) ListACMEEABKeys(ctx context.Context) ([]AcmeEabKey, error) {
+	rows, err := q.db.QueryContext(ctx, listACMEEABKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AcmeEabKey
+	for rows.Next() {
+		var i AcmeEabKey
+		if err := rows.Scan(
+			&i.Kid,
+			&i.Name,
+			&i.HmacKeyB64,
+			&i.UsedAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAPITokens = `-- name: ListAPITokens :many
@@ -1188,6 +1435,23 @@ func (q *Queries) ListRevokedByIssuer(ctx context.Context, issuer string) ([]Cer
 	return items, nil
 }
 
+const markACMEEABKeyUsed = `-- name: MarkACMEEABKeyUsed :execrows
+UPDATE acme_eab_keys SET used_at = ? WHERE kid = ? AND used_at IS NULL AND revoked_at IS NULL
+`
+
+type MarkACMEEABKeyUsedParams struct {
+	UsedAt sql.NullString `json:"used_at"`
+	Kid    string         `json:"kid"`
+}
+
+func (q *Queries) MarkACMEEABKeyUsed(ctx context.Context, arg MarkACMEEABKeyUsedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markACMEEABKeyUsed, arg.UsedAt, arg.Kid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markEnrollmentTokenIssued = `-- name: MarkEnrollmentTokenIssued :execrows
 UPDATE enrollment_tokens SET issued_at = ? WHERE id = ? AND issued_at IS NULL AND used_at IS NULL AND revoked_at IS NULL
 `
@@ -1230,6 +1494,20 @@ type MarkEscrowedKeyRecoveredParams struct {
 
 func (q *Queries) MarkEscrowedKeyRecovered(ctx context.Context, arg MarkEscrowedKeyRecoveredParams) error {
 	_, err := q.db.ExecContext(ctx, markEscrowedKeyRecovered, arg.RecoveredAt, arg.ID)
+	return err
+}
+
+const revokeACMEEABKey = `-- name: RevokeACMEEABKey :exec
+UPDATE acme_eab_keys SET revoked_at = ? WHERE kid = ? AND revoked_at IS NULL
+`
+
+type RevokeACMEEABKeyParams struct {
+	RevokedAt sql.NullString `json:"revoked_at"`
+	Kid       string         `json:"kid"`
+}
+
+func (q *Queries) RevokeACMEEABKey(ctx context.Context, arg RevokeACMEEABKeyParams) error {
+	_, err := q.db.ExecContext(ctx, revokeACMEEABKey, arg.RevokedAt, arg.Kid)
 	return err
 }
 
@@ -1353,6 +1631,50 @@ type TouchAPITokenParams struct {
 
 func (q *Queries) TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error {
 	_, err := q.db.ExecContext(ctx, touchAPIToken, arg.LastUsedAt, arg.ID)
+	return err
+}
+
+const updateACMEAccountStatus = `-- name: UpdateACMEAccountStatus :exec
+UPDATE acme_accounts SET status = ? WHERE id = ?
+`
+
+type UpdateACMEAccountStatusParams struct {
+	Status string `json:"status"`
+	ID     string `json:"id"`
+}
+
+func (q *Queries) UpdateACMEAccountStatus(ctx context.Context, arg UpdateACMEAccountStatusParams) error {
+	_, err := q.db.ExecContext(ctx, updateACMEAccountStatus, arg.Status, arg.ID)
+	return err
+}
+
+const updateACMEAuthorization = `-- name: UpdateACMEAuthorization :exec
+UPDATE acme_authorizations SET status = ?, challenges_json = ? WHERE id = ?
+`
+
+type UpdateACMEAuthorizationParams struct {
+	Status         string `json:"status"`
+	ChallengesJson string `json:"challenges_json"`
+	ID             string `json:"id"`
+}
+
+func (q *Queries) UpdateACMEAuthorization(ctx context.Context, arg UpdateACMEAuthorizationParams) error {
+	_, err := q.db.ExecContext(ctx, updateACMEAuthorization, arg.Status, arg.ChallengesJson, arg.ID)
+	return err
+}
+
+const updateACMEOrderStatus = `-- name: UpdateACMEOrderStatus :exec
+UPDATE acme_orders SET status = ?, cert_serial = ? WHERE id = ?
+`
+
+type UpdateACMEOrderStatusParams struct {
+	Status     string `json:"status"`
+	CertSerial string `json:"cert_serial"`
+	ID         string `json:"id"`
+}
+
+func (q *Queries) UpdateACMEOrderStatus(ctx context.Context, arg UpdateACMEOrderStatusParams) error {
+	_, err := q.db.ExecContext(ctx, updateACMEOrderStatus, arg.Status, arg.CertSerial, arg.ID)
 	return err
 }
 

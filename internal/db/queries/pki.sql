@@ -206,3 +206,56 @@ VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: ListAuditLogs :many
 SELECT * FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?;
+
+-- ACME EAB Keys
+-- name: InsertACMEEABKey :exec
+INSERT INTO acme_eab_keys (kid, name, hmac_key_b64, created_at)
+VALUES (?, ?, ?, ?);
+
+-- name: GetACMEEABKey :one
+SELECT * FROM acme_eab_keys WHERE kid = ?;
+
+-- name: ListACMEEABKeys :many
+SELECT * FROM acme_eab_keys ORDER BY created_at DESC;
+
+-- name: MarkACMEEABKeyUsed :execrows
+UPDATE acme_eab_keys SET used_at = ? WHERE kid = ? AND used_at IS NULL AND revoked_at IS NULL;
+
+-- name: RevokeACMEEABKey :exec
+UPDATE acme_eab_keys SET revoked_at = ? WHERE kid = ? AND revoked_at IS NULL;
+
+-- ACME Accounts
+-- name: InsertACMEAccount :exec
+INSERT INTO acme_accounts (id, jwk_thumbprint, jwk_json, contact_json, eab_kid, status, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetACMEAccount :one
+SELECT * FROM acme_accounts WHERE id = ?;
+
+-- name: GetACMEAccountByThumbprint :one
+SELECT * FROM acme_accounts WHERE jwk_thumbprint = ?;
+
+-- name: UpdateACMEAccountStatus :exec
+UPDATE acme_accounts SET status = ? WHERE id = ?;
+
+-- ACME Orders
+-- name: InsertACMEOrder :exec
+INSERT INTO acme_orders (id, account_id, status, identifiers_json, authz_ids_json, cert_serial, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetACMEOrder :one
+SELECT * FROM acme_orders WHERE id = ?;
+
+-- name: UpdateACMEOrderStatus :exec
+UPDATE acme_orders SET status = ?, cert_serial = ? WHERE id = ?;
+
+-- ACME Authorizations
+-- name: InsertACMEAuthorization :exec
+INSERT INTO acme_authorizations (id, account_id, order_id, identifier_type, identifier_value, status, challenges_json, expires_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetACMEAuthorization :one
+SELECT * FROM acme_authorizations WHERE id = ?;
+
+-- name: UpdateACMEAuthorization :exec
+UPDATE acme_authorizations SET status = ?, challenges_json = ? WHERE id = ?;

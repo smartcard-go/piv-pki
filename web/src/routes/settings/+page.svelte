@@ -1,23 +1,28 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { authApi, pkiApi, errMsg, fmtDate } from '$lib/api';
-	import type { APIToken, PKIConfig } from '$lib/gen/pivpki/v1/pki_pb';
+	import type { ACMEEABKey, APIToken, PKIConfig } from '$lib/gen/pivpki/v1/pki_pb';
 
 	let tokens = $state<APIToken[]>([]);
+	let eabKeys = $state<ACMEEABKey[]>([]);
 	let cfg = $state<PKIConfig | null>(null);
 	let name = $state('');
 	let expiresInDays = $state(90);
 	let newSecret = $state('');
+	let eabName = $state('');
+	let newEab = $state<{ kid: string; hmacKey: string } | null>(null);
 	let error = $state('');
 
 	async function load() {
 		try {
-			const [t, c] = await Promise.all([
+			const [t, c, e] = await Promise.all([
 				authApi.listAPITokens({}),
-				pkiApi.getConfig({}).catch(() => null)
+				pkiApi.getConfig({}).catch(() => null),
+				pkiApi.listACMEEABKeys({}).catch(() => ({ keys: [] as ACMEEABKey[] }))
 			]);
 			tokens = t.tokens;
 			cfg = c;
+			eabKeys = e.keys;
 		} catch (e) {
 			error = errMsg(e);
 		}
@@ -47,12 +52,37 @@
 			error = errMsg(e);
 		}
 	}
+
+	async function createEAB(e: Event) {
+		e.preventDefault();
+		error = '';
+		try {
+			const res = await pkiApi.createACMEEABKey({ name: eabName });
+			if (res.key) {
+				newEab = { kid: res.key.kid, hmacKey: res.hmacKey };
+			}
+			eabName = '';
+			await load();
+		} catch (err) {
+			error = errMsg(err);
+		}
+	}
+
+	async function revokeEAB(kid: string) {
+		if (!confirm('Revoke this ACME EAB credential?')) return;
+		try {
+			await pkiApi.revokeACMEEABKey({ id: kid });
+			await load();
+		} catch (e) {
+			error = errMsg(e);
+		}
+	}
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6">
 	<div>
 		<h1 class="text-2xl font-semibold text-white">Settings & API Tokens</h1>
-		<p class="text-sm text-slate-400">Manage Bearer tokens for <code class="rounded bg-slate-900 px-1">piv-pki --token</code> and inspect active PKI configuration.</p>
+		<p class="text-sm text-slate-400">Manage Bearer tokens for <code class="rounded bg-slate-900 px-1">piv-pki --token</code>, ACME EAB credentials, and active PKI configuration.</p>
 	</div>
 
 	{#if error}<div class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm text-rose-200">{error}</div>{/if}
@@ -101,6 +131,62 @@
 							<td class="py-2.5 text-right">
 								{#if !t.revokedAt}
 									<button onclick={() => revoke(t.id)} class="rounded border border-rose-800 px-2 py-0.5 text-xs text-rose-300">Revoke</button>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+
+	<section class="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+		<div>
+			<h2 class="text-sm font-semibold text-white">ACME External Account Binding (EAB)</h2>
+			<p class="mt-0.5 text-xs text-slate-400">One-time credentials for registering ACME clients (Caddy, certbot, Traefik, cert-manager) against <code class="rounded bg-slate-950 px-1">/acme/directory</code> when <code class="rounded bg-slate-950 px-1">--acme</code> is enabled.</p>
+		</div>
+		<form onsubmit={createEAB} class="flex flex-wrap items-end gap-3">
+			<label class="space-y-1">
+				<span class="text-xs text-slate-400">Client Name</span>
+				<input bind:value={eabName} required placeholder="caddy-homelab" class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+			</label>
+			<button type="submit" class="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500">Create EAB Key</button>
+		</form>
+
+		{#if newEab}
+			<div class="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
+				<div class="text-xs font-medium text-emerald-200">Copy these EAB credentials now — the HMAC key will not be shown again:</div>
+				<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-white">KID:      {newEab.kid}
+HMAC Key: {newEab.hmacKey}</pre>
+				<div class="text-xs text-slate-300">Example certbot usage:</div>
+				<pre class="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-xs text-slate-200">certbot certonly --standalone --server https://&lt;ca-host&gt;/acme/directory \
+  --eab-kid {newEab.kid} --eab-hmac-key {newEab.hmacKey} -d app.home.arpa</pre>
+			</div>
+		{/if}
+
+		<div class="overflow-x-auto">
+			<table class="w-full text-left text-sm">
+				<thead class="border-b border-slate-800 text-xs uppercase text-slate-400">
+					<tr>
+						<th class="py-2 pr-4">Name</th>
+						<th class="py-2 pr-4">KID</th>
+						<th class="py-2 pr-4">Created</th>
+						<th class="py-2 pr-4">Used</th>
+						<th class="py-2 pr-4">Status</th>
+						<th class="py-2"></th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-800/70">
+					{#each eabKeys as k}
+						<tr>
+							<td class="py-2.5 pr-4 text-white">{k.name}</td>
+							<td class="py-2.5 pr-4 font-mono text-xs text-slate-400">{k.kid}</td>
+							<td class="py-2.5 pr-4 text-xs text-slate-400">{fmtDate(k.createdAt)}</td>
+							<td class="py-2.5 pr-4 text-xs text-slate-400">{fmtDate(k.usedAt)}</td>
+							<td class="py-2.5 pr-4 text-xs">{k.revokedAt ? 'Revoked' : k.usedAt ? 'Used' : 'Active'}</td>
+							<td class="py-2.5 text-right">
+								{#if !k.revokedAt && !k.usedAt}
+									<button onclick={() => revokeEAB(k.kid)} class="rounded border border-rose-800 px-2 py-0.5 text-xs text-rose-300">Revoke</button>
 								{/if}
 							</td>
 						</tr>

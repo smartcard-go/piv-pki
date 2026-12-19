@@ -272,6 +272,36 @@ func (s *Server) ExportBundle(ctx context.Context, req *v1.ExportBundleRequest) 
 	return &v1.ExportBundleResponse{Data: data, Filename: filename, ContentType: ct}, nil
 }
 
+func (s *Server) ListACMEEABKeys(ctx context.Context, _ *v1.Empty) (*v1.ListACMEEABKeysResponse, error) {
+	rows, err := s.ca.Queries().ListACMEEABKeys(ctx)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	out := make([]*v1.ACMEEABKey, 0, len(rows))
+	for i := range rows {
+		out = append(out, toProtoACMEEABKey(&rows[i]))
+	}
+	return &v1.ListACMEEABKeysResponse{Keys: out}, nil
+}
+
+func (s *Server) CreateACMEEABKey(ctx context.Context, req *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error) {
+	rec, hmacKey, err := s.ca.CreateACMEEABKey(ctx, req.GetName(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return &v1.CreateACMEEABKeyResponse{
+		Key:     toProtoACMEEABKey(&rec),
+		HmacKey: hmacKey,
+	}, nil
+}
+
+func (s *Server) RevokeACMEEABKey(ctx context.Context, req *v1.IDRequest) (*v1.Empty, error) {
+	if err := s.ca.RevokeACMEEABKey(ctx, req.GetId(), authFromCtx(ctx).subject); err != nil {
+		return nil, toConnectErr(err)
+	}
+	return &v1.Empty{}, nil
+}
+
 // ---------------------------------------------------------------------------
 // CertificateService & AuditService
 // ---------------------------------------------------------------------------

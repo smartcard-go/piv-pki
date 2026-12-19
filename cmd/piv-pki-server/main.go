@@ -27,6 +27,7 @@ import (
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
+	"github.com/smartcard-go/piv-pki/internal/acme"
 	"github.com/smartcard-go/piv-pki/internal/api"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
@@ -53,6 +54,10 @@ type serverConfig struct {
 	mtlsAllow         string
 	corsOrigins       string
 	reflect           bool
+	acmeEnabled       bool
+	acmeRequireEAB    bool
+	acmeDomains       string
+	acmeValidityDays  int
 	maintainInterval  time.Duration
 	logFormat         string
 	temporalMode      string
@@ -114,6 +119,10 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.mtlsAllow, "mtls-allow", "", "Comma-separated allowed admin client cert SHA-256 fingerprints")
 	pf.StringVar(&cfg.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
 	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
+	pf.BoolVar(&cfg.acmeEnabled, "acme", false, "Enable embedded RFC 8555 ACME server at /acme/directory")
+	pf.BoolVar(&cfg.acmeRequireEAB, "acme-require-eab", true, "Require External Account Binding (EAB) for new ACME accounts")
+	pf.StringVar(&cfg.acmeDomains, "acme-domains", "", "Comma-separated allowed ACME domain suffixes (e.g. home.arpa,internal; empty = any)")
+	pf.IntVar(&cfg.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -139,6 +148,12 @@ func newRootCmd() *cobra.Command {
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
+			s.Row("ACME enabled", strconv.FormatBool(cfg.acmeEnabled))
+			if cfg.acmeEnabled {
+				s.Row("ACME require EAB", strconv.FormatBool(cfg.acmeRequireEAB))
+				s.Row("ACME domains", cmpOr(cfg.acmeDomains, "(any)"))
+				s.Row("ACME validity days", strconv.Itoa(cfg.acmeValidityDays))
+			}
 			s.Row("Temporal mode", cfg.temporalMode)
 			switch cfg.temporalMode {
 			case "external":
@@ -170,6 +185,8 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 			"db":                 "./piv-pki.db",
 			"listen":             "127.0.0.1:8443",
 			"public-listen":      ":8080",
+			"acme-require-eab":   true,
+			"acme-validity-days": 90,
 			"maintain-interval":  time.Hour,
 			"log-format":         "text",
 			"temporal-mode":      "embedded",
@@ -194,6 +211,10 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.mtlsAllow = v.GetString("mtls-allow")
 	c.corsOrigins = v.GetString("cors-origins")
 	c.reflect = v.GetBool("reflect")
+	c.acmeEnabled = v.GetBool("acme")
+	c.acmeRequireEAB = v.GetBool("acme-require-eab")
+	c.acmeDomains = v.GetString("acme-domains")
+	c.acmeValidityDays = v.GetInt("acme-validity-days")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -358,13 +379,24 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		CORSOrigins: splitCSV(cfg.corsOrigins),
 		RateLimit:   true,
 	})
+	handler := apiSrv.Mount(mux)
+	if cfg.acmeEnabled {
+		outer := http.NewServeMux()
+		outer.Handle("/acme/", acme.NewHandler(engine, acme.Options{
+			RequireEAB:     cfg.acmeRequireEAB,
+			AllowedDomains: splitCSV(cfg.acmeDomains),
+			ValidityDays:   cfg.acmeValidityDays,
+		}))
+		outer.Handle("/", handler)
+		handler = outer
+	}
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true)
 
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           apiSrv.Mount(mux),
+		Handler:           handler,
 		Protocols:         protos,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -377,7 +409,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 
 func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
 	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
-	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect)
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled)
 	var err error
 	if hasTLS {
 		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)

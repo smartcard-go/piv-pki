@@ -1718,6 +1718,222 @@ func (x *SetAttestationRootsRequest) GetRootsPem() []string {
 	return nil
 }
 
+type ACMEEABKey struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kid           string                 `protobuf:"bytes,1,opt,name=kid,proto3" json:"kid,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	UsedAt        string                 `protobuf:"bytes,3,opt,name=used_at,json=usedAt,proto3" json:"used_at,omitempty"`
+	RevokedAt     string                 `protobuf:"bytes,4,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
+	CreatedAt     string                 `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ACMEEABKey) Reset() {
+	*x = ACMEEABKey{}
+	mi := &file_pivpki_v1_pki_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ACMEEABKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ACMEEABKey) ProtoMessage() {}
+
+func (x *ACMEEABKey) ProtoReflect() protoreflect.Message {
+	mi := &file_pivpki_v1_pki_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ACMEEABKey.ProtoReflect.Descriptor instead.
+func (*ACMEEABKey) Descriptor() ([]byte, []int) {
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ACMEEABKey) GetKid() string {
+	if x != nil {
+		return x.Kid
+	}
+	return ""
+}
+
+func (x *ACMEEABKey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ACMEEABKey) GetUsedAt() string {
+	if x != nil {
+		return x.UsedAt
+	}
+	return ""
+}
+
+func (x *ACMEEABKey) GetRevokedAt() string {
+	if x != nil {
+		return x.RevokedAt
+	}
+	return ""
+}
+
+func (x *ACMEEABKey) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+type ListACMEEABKeysResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          []*ACMEEABKey          `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListACMEEABKeysResponse) Reset() {
+	*x = ListACMEEABKeysResponse{}
+	mi := &file_pivpki_v1_pki_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListACMEEABKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListACMEEABKeysResponse) ProtoMessage() {}
+
+func (x *ListACMEEABKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pivpki_v1_pki_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListACMEEABKeysResponse.ProtoReflect.Descriptor instead.
+func (*ListACMEEABKeysResponse) Descriptor() ([]byte, []int) {
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListACMEEABKeysResponse) GetKeys() []*ACMEEABKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type CreateACMEEABKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateACMEEABKeyRequest) Reset() {
+	*x = CreateACMEEABKeyRequest{}
+	mi := &file_pivpki_v1_pki_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateACMEEABKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateACMEEABKeyRequest) ProtoMessage() {}
+
+func (x *CreateACMEEABKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pivpki_v1_pki_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateACMEEABKeyRequest.ProtoReflect.Descriptor instead.
+func (*CreateACMEEABKeyRequest) Descriptor() ([]byte, []int) {
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *CreateACMEEABKeyRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateACMEEABKeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           *ACMEEABKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	HmacKey       string                 `protobuf:"bytes,2,opt,name=hmac_key,json=hmacKey,proto3" json:"hmac_key,omitempty"` // base64url HMAC-SHA256 secret, returned only once
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateACMEEABKeyResponse) Reset() {
+	*x = CreateACMEEABKeyResponse{}
+	mi := &file_pivpki_v1_pki_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateACMEEABKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateACMEEABKeyResponse) ProtoMessage() {}
+
+func (x *CreateACMEEABKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pivpki_v1_pki_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateACMEEABKeyResponse.ProtoReflect.Descriptor instead.
+func (*CreateACMEEABKeyResponse) Descriptor() ([]byte, []int) {
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *CreateACMEEABKeyResponse) GetKey() *ACMEEABKey {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *CreateACMEEABKeyResponse) GetHmacKey() string {
+	if x != nil {
+		return x.HmacKey
+	}
+	return ""
+}
+
 type ExportBundleRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CaName        string                 `protobuf:"bytes,1,opt,name=ca_name,json=caName,proto3" json:"ca_name,omitempty"`
@@ -1728,7 +1944,7 @@ type ExportBundleRequest struct {
 
 func (x *ExportBundleRequest) Reset() {
 	*x = ExportBundleRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[26]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1740,7 +1956,7 @@ func (x *ExportBundleRequest) String() string {
 func (*ExportBundleRequest) ProtoMessage() {}
 
 func (x *ExportBundleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[26]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1753,7 +1969,7 @@ func (x *ExportBundleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportBundleRequest.ProtoReflect.Descriptor instead.
 func (*ExportBundleRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{26}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ExportBundleRequest) GetCaName() string {
@@ -1781,7 +1997,7 @@ type ExportBundleResponse struct {
 
 func (x *ExportBundleResponse) Reset() {
 	*x = ExportBundleResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[27]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1793,7 +2009,7 @@ func (x *ExportBundleResponse) String() string {
 func (*ExportBundleResponse) ProtoMessage() {}
 
 func (x *ExportBundleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[27]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1806,7 +2022,7 @@ func (x *ExportBundleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportBundleResponse.ProtoReflect.Descriptor instead.
 func (*ExportBundleResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{27}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ExportBundleResponse) GetData() []byte {
@@ -1839,7 +2055,7 @@ type IDRequest struct {
 
 func (x *IDRequest) Reset() {
 	*x = IDRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[28]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1851,7 +2067,7 @@ func (x *IDRequest) String() string {
 func (*IDRequest) ProtoMessage() {}
 
 func (x *IDRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[28]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1864,7 +2080,7 @@ func (x *IDRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IDRequest.ProtoReflect.Descriptor instead.
 func (*IDRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{28}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *IDRequest) GetId() string {
@@ -1896,7 +2112,7 @@ type Cardholder struct {
 
 func (x *Cardholder) Reset() {
 	*x = Cardholder{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[29]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1908,7 +2124,7 @@ func (x *Cardholder) String() string {
 func (*Cardholder) ProtoMessage() {}
 
 func (x *Cardholder) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[29]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1921,7 +2137,7 @@ func (x *Cardholder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cardholder.ProtoReflect.Descriptor instead.
 func (*Cardholder) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{29}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Cardholder) GetId() string {
@@ -2031,7 +2247,7 @@ type ListCardholdersResponse struct {
 
 func (x *ListCardholdersResponse) Reset() {
 	*x = ListCardholdersResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[30]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2043,7 +2259,7 @@ func (x *ListCardholdersResponse) String() string {
 func (*ListCardholdersResponse) ProtoMessage() {}
 
 func (x *ListCardholdersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[30]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2056,7 +2272,7 @@ func (x *ListCardholdersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCardholdersResponse.ProtoReflect.Descriptor instead.
 func (*ListCardholdersResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{30}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListCardholdersResponse) GetCardholders() []*Cardholder {
@@ -2081,7 +2297,7 @@ type CreateCardholderRequest struct {
 
 func (x *CreateCardholderRequest) Reset() {
 	*x = CreateCardholderRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[31]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2093,7 +2309,7 @@ func (x *CreateCardholderRequest) String() string {
 func (*CreateCardholderRequest) ProtoMessage() {}
 
 func (x *CreateCardholderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[31]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2106,7 +2322,7 @@ func (x *CreateCardholderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCardholderRequest.ProtoReflect.Descriptor instead.
 func (*CreateCardholderRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{31}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CreateCardholderRequest) GetName() string {
@@ -2174,7 +2390,7 @@ type UpdateCardholderRequest struct {
 
 func (x *UpdateCardholderRequest) Reset() {
 	*x = UpdateCardholderRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[32]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2186,7 +2402,7 @@ func (x *UpdateCardholderRequest) String() string {
 func (*UpdateCardholderRequest) ProtoMessage() {}
 
 func (x *UpdateCardholderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[32]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2199,7 +2415,7 @@ func (x *UpdateCardholderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCardholderRequest.ProtoReflect.Descriptor instead.
 func (*UpdateCardholderRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{32}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *UpdateCardholderRequest) GetId() string {
@@ -2269,7 +2485,7 @@ type SetFacialImageRequest struct {
 
 func (x *SetFacialImageRequest) Reset() {
 	*x = SetFacialImageRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[33]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2281,7 +2497,7 @@ func (x *SetFacialImageRequest) String() string {
 func (*SetFacialImageRequest) ProtoMessage() {}
 
 func (x *SetFacialImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[33]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2294,7 +2510,7 @@ func (x *SetFacialImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetFacialImageRequest.ProtoReflect.Descriptor instead.
 func (*SetFacialImageRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{33}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SetFacialImageRequest) GetCardholderId() string {
@@ -2327,7 +2543,7 @@ type CardUUIDRequest struct {
 
 func (x *CardUUIDRequest) Reset() {
 	*x = CardUUIDRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[34]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2339,7 +2555,7 @@ func (x *CardUUIDRequest) String() string {
 func (*CardUUIDRequest) ProtoMessage() {}
 
 func (x *CardUUIDRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[34]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2352,7 +2568,7 @@ func (x *CardUUIDRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CardUUIDRequest.ProtoReflect.Descriptor instead.
 func (*CardUUIDRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{34}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CardUUIDRequest) GetCardUuid() string {
@@ -2371,7 +2587,7 @@ type ListCardsRequest struct {
 
 func (x *ListCardsRequest) Reset() {
 	*x = ListCardsRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[35]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2383,7 +2599,7 @@ func (x *ListCardsRequest) String() string {
 func (*ListCardsRequest) ProtoMessage() {}
 
 func (x *ListCardsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[35]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2396,7 +2612,7 @@ func (x *ListCardsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCardsRequest.ProtoReflect.Descriptor instead.
 func (*ListCardsRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{35}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListCardsRequest) GetCardholderId() string {
@@ -2425,7 +2641,7 @@ type Card struct {
 
 func (x *Card) Reset() {
 	*x = Card{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[36]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2437,7 +2653,7 @@ func (x *Card) String() string {
 func (*Card) ProtoMessage() {}
 
 func (x *Card) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[36]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2450,7 +2666,7 @@ func (x *Card) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Card.ProtoReflect.Descriptor instead.
 func (*Card) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{36}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Card) GetCardUuid() string {
@@ -2542,7 +2758,7 @@ type CardDetail struct {
 
 func (x *CardDetail) Reset() {
 	*x = CardDetail{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[37]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2554,7 +2770,7 @@ func (x *CardDetail) String() string {
 func (*CardDetail) ProtoMessage() {}
 
 func (x *CardDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[37]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2567,7 +2783,7 @@ func (x *CardDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CardDetail.ProtoReflect.Descriptor instead.
 func (*CardDetail) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{37}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CardDetail) GetCard() *Card {
@@ -2607,7 +2823,7 @@ type ListCardsResponse struct {
 
 func (x *ListCardsResponse) Reset() {
 	*x = ListCardsResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[38]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2619,7 +2835,7 @@ func (x *ListCardsResponse) String() string {
 func (*ListCardsResponse) ProtoMessage() {}
 
 func (x *ListCardsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[38]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2632,7 +2848,7 @@ func (x *ListCardsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCardsResponse.ProtoReflect.Descriptor instead.
 func (*ListCardsResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{38}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ListCardsResponse) GetCards() []*Card {
@@ -2654,7 +2870,7 @@ type CreateCardRequest struct {
 
 func (x *CreateCardRequest) Reset() {
 	*x = CreateCardRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[39]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2666,7 +2882,7 @@ func (x *CreateCardRequest) String() string {
 func (*CreateCardRequest) ProtoMessage() {}
 
 func (x *CreateCardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[39]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2679,7 +2895,7 @@ func (x *CreateCardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCardRequest.ProtoReflect.Descriptor instead.
 func (*CreateCardRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{39}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CreateCardRequest) GetCardholderId() string {
@@ -2720,7 +2936,7 @@ type RevokeCardRequest struct {
 
 func (x *RevokeCardRequest) Reset() {
 	*x = RevokeCardRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[40]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2732,7 +2948,7 @@ func (x *RevokeCardRequest) String() string {
 func (*RevokeCardRequest) ProtoMessage() {}
 
 func (x *RevokeCardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[40]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2745,7 +2961,7 @@ func (x *RevokeCardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCardRequest.ProtoReflect.Descriptor instead.
 func (*RevokeCardRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{40}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RevokeCardRequest) GetCardUuid() string {
@@ -2782,7 +2998,7 @@ type EnrollmentToken struct {
 
 func (x *EnrollmentToken) Reset() {
 	*x = EnrollmentToken{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[41]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2794,7 +3010,7 @@ func (x *EnrollmentToken) String() string {
 func (*EnrollmentToken) ProtoMessage() {}
 
 func (x *EnrollmentToken) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[41]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2807,7 +3023,7 @@ func (x *EnrollmentToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollmentToken.ProtoReflect.Descriptor instead.
 func (*EnrollmentToken) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{41}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EnrollmentToken) GetId() string {
@@ -2910,7 +3126,7 @@ type CreateEnrollmentTokenRequest struct {
 
 func (x *CreateEnrollmentTokenRequest) Reset() {
 	*x = CreateEnrollmentTokenRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[42]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2922,7 +3138,7 @@ func (x *CreateEnrollmentTokenRequest) String() string {
 func (*CreateEnrollmentTokenRequest) ProtoMessage() {}
 
 func (x *CreateEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[42]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2935,7 +3151,7 @@ func (x *CreateEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnrollmentTokenRequest.ProtoReflect.Descriptor instead.
 func (*CreateEnrollmentTokenRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{42}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CreateEnrollmentTokenRequest) GetCardUuid() string {
@@ -3004,7 +3220,7 @@ type CreateEnrollmentTokenResponse struct {
 
 func (x *CreateEnrollmentTokenResponse) Reset() {
 	*x = CreateEnrollmentTokenResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[43]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3016,7 +3232,7 @@ func (x *CreateEnrollmentTokenResponse) String() string {
 func (*CreateEnrollmentTokenResponse) ProtoMessage() {}
 
 func (x *CreateEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[43]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3029,7 +3245,7 @@ func (x *CreateEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnrollmentTokenResponse.ProtoReflect.Descriptor instead.
 func (*CreateEnrollmentTokenResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{43}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CreateEnrollmentTokenResponse) GetToken() *EnrollmentToken {
@@ -3055,7 +3271,7 @@ type ListEnrollmentTokensResponse struct {
 
 func (x *ListEnrollmentTokensResponse) Reset() {
 	*x = ListEnrollmentTokensResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[44]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3067,7 +3283,7 @@ func (x *ListEnrollmentTokensResponse) String() string {
 func (*ListEnrollmentTokensResponse) ProtoMessage() {}
 
 func (x *ListEnrollmentTokensResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[44]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3080,7 +3296,7 @@ func (x *ListEnrollmentTokensResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnrollmentTokensResponse.ProtoReflect.Descriptor instead.
 func (*ListEnrollmentTokensResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{44}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ListEnrollmentTokensResponse) GetTokens() []*EnrollmentToken {
@@ -3106,7 +3322,7 @@ type EscrowedKey struct {
 
 func (x *EscrowedKey) Reset() {
 	*x = EscrowedKey{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[45]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3118,7 +3334,7 @@ func (x *EscrowedKey) String() string {
 func (*EscrowedKey) ProtoMessage() {}
 
 func (x *EscrowedKey) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[45]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3131,7 +3347,7 @@ func (x *EscrowedKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EscrowedKey.ProtoReflect.Descriptor instead.
 func (*EscrowedKey) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{45}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *EscrowedKey) GetId() string {
@@ -3200,7 +3416,7 @@ type ListEscrowedKeysRequest struct {
 
 func (x *ListEscrowedKeysRequest) Reset() {
 	*x = ListEscrowedKeysRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[46]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3212,7 +3428,7 @@ func (x *ListEscrowedKeysRequest) String() string {
 func (*ListEscrowedKeysRequest) ProtoMessage() {}
 
 func (x *ListEscrowedKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[46]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3225,7 +3441,7 @@ func (x *ListEscrowedKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEscrowedKeysRequest.ProtoReflect.Descriptor instead.
 func (*ListEscrowedKeysRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{46}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ListEscrowedKeysRequest) GetCardholderId() string {
@@ -3251,7 +3467,7 @@ type ListEscrowedKeysResponse struct {
 
 func (x *ListEscrowedKeysResponse) Reset() {
 	*x = ListEscrowedKeysResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[47]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3263,7 +3479,7 @@ func (x *ListEscrowedKeysResponse) String() string {
 func (*ListEscrowedKeysResponse) ProtoMessage() {}
 
 func (x *ListEscrowedKeysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[47]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3276,7 +3492,7 @@ func (x *ListEscrowedKeysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEscrowedKeysResponse.ProtoReflect.Descriptor instead.
 func (*ListEscrowedKeysResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{47}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ListEscrowedKeysResponse) GetKeys() []*EscrowedKey {
@@ -3295,7 +3511,7 @@ type EnrollmentTokenRequest struct {
 
 func (x *EnrollmentTokenRequest) Reset() {
 	*x = EnrollmentTokenRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[48]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3307,7 +3523,7 @@ func (x *EnrollmentTokenRequest) String() string {
 func (*EnrollmentTokenRequest) ProtoMessage() {}
 
 func (x *EnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[48]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3320,7 +3536,7 @@ func (x *EnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollmentTokenRequest.ProtoReflect.Descriptor instead.
 func (*EnrollmentTokenRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{48}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *EnrollmentTokenRequest) GetToken() string {
@@ -3348,7 +3564,7 @@ type EnrollmentPlan struct {
 
 func (x *EnrollmentPlan) Reset() {
 	*x = EnrollmentPlan{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[49]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3360,7 +3576,7 @@ func (x *EnrollmentPlan) String() string {
 func (*EnrollmentPlan) ProtoMessage() {}
 
 func (x *EnrollmentPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[49]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3373,7 +3589,7 @@ func (x *EnrollmentPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollmentPlan.ProtoReflect.Descriptor instead.
 func (*EnrollmentPlan) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{49}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *EnrollmentPlan) GetCard() *Card {
@@ -3458,7 +3674,7 @@ type SlotPublicKey struct {
 
 func (x *SlotPublicKey) Reset() {
 	*x = SlotPublicKey{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[50]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3470,7 +3686,7 @@ func (x *SlotPublicKey) String() string {
 func (*SlotPublicKey) ProtoMessage() {}
 
 func (x *SlotPublicKey) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[50]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3483,7 +3699,7 @@ func (x *SlotPublicKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlotPublicKey.ProtoReflect.Descriptor instead.
 func (*SlotPublicKey) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{50}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *SlotPublicKey) GetSlot() string {
@@ -3526,7 +3742,7 @@ type SubmitPublicKeysRequest struct {
 
 func (x *SubmitPublicKeysRequest) Reset() {
 	*x = SubmitPublicKeysRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[51]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3538,7 +3754,7 @@ func (x *SubmitPublicKeysRequest) String() string {
 func (*SubmitPublicKeysRequest) ProtoMessage() {}
 
 func (x *SubmitPublicKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[51]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3551,7 +3767,7 @@ func (x *SubmitPublicKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitPublicKeysRequest.ProtoReflect.Descriptor instead.
 func (*SubmitPublicKeysRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{51}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SubmitPublicKeysRequest) GetToken() string {
@@ -3594,7 +3810,7 @@ type IssuedSlot struct {
 
 func (x *IssuedSlot) Reset() {
 	*x = IssuedSlot{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[52]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3606,7 +3822,7 @@ func (x *IssuedSlot) String() string {
 func (*IssuedSlot) ProtoMessage() {}
 
 func (x *IssuedSlot) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[52]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3619,7 +3835,7 @@ func (x *IssuedSlot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssuedSlot.ProtoReflect.Descriptor instead.
 func (*IssuedSlot) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{52}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *IssuedSlot) GetSlot() string {
@@ -3666,7 +3882,7 @@ type IssuedArtifacts struct {
 
 func (x *IssuedArtifacts) Reset() {
 	*x = IssuedArtifacts{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[53]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3678,7 +3894,7 @@ func (x *IssuedArtifacts) String() string {
 func (*IssuedArtifacts) ProtoMessage() {}
 
 func (x *IssuedArtifacts) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[53]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3691,7 +3907,7 @@ func (x *IssuedArtifacts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssuedArtifacts.ProtoReflect.Descriptor instead.
 func (*IssuedArtifacts) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{53}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *IssuedArtifacts) GetSlots() []*IssuedSlot {
@@ -3760,7 +3976,7 @@ type ObjectDigest struct {
 
 func (x *ObjectDigest) Reset() {
 	*x = ObjectDigest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[54]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3772,7 +3988,7 @@ func (x *ObjectDigest) String() string {
 func (*ObjectDigest) ProtoMessage() {}
 
 func (x *ObjectDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[54]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3785,7 +4001,7 @@ func (x *ObjectDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectDigest.ProtoReflect.Descriptor instead.
 func (*ObjectDigest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{54}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ObjectDigest) GetTag() uint32 {
@@ -3812,7 +4028,7 @@ type CompleteEnrollmentRequest struct {
 
 func (x *CompleteEnrollmentRequest) Reset() {
 	*x = CompleteEnrollmentRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[55]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3824,7 +4040,7 @@ func (x *CompleteEnrollmentRequest) String() string {
 func (*CompleteEnrollmentRequest) ProtoMessage() {}
 
 func (x *CompleteEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[55]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3837,7 +4053,7 @@ func (x *CompleteEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*CompleteEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{55}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CompleteEnrollmentRequest) GetToken() string {
@@ -3864,7 +4080,7 @@ type CompleteEnrollmentResponse struct {
 
 func (x *CompleteEnrollmentResponse) Reset() {
 	*x = CompleteEnrollmentResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[56]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3876,7 +4092,7 @@ func (x *CompleteEnrollmentResponse) String() string {
 func (*CompleteEnrollmentResponse) ProtoMessage() {}
 
 func (x *CompleteEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[56]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3889,7 +4105,7 @@ func (x *CompleteEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*CompleteEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{56}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *CompleteEnrollmentResponse) GetSecurityObjectDer() []byte {
@@ -3916,7 +4132,7 @@ type RecoverKeyRequest struct {
 
 func (x *RecoverKeyRequest) Reset() {
 	*x = RecoverKeyRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[57]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +4144,7 @@ func (x *RecoverKeyRequest) String() string {
 func (*RecoverKeyRequest) ProtoMessage() {}
 
 func (x *RecoverKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[57]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3941,7 +4157,7 @@ func (x *RecoverKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoverKeyRequest.ProtoReflect.Descriptor instead.
 func (*RecoverKeyRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{57}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *RecoverKeyRequest) GetKeyId() string {
@@ -3970,7 +4186,7 @@ type RecoverKeyResponse struct {
 
 func (x *RecoverKeyResponse) Reset() {
 	*x = RecoverKeyResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[58]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3982,7 +4198,7 @@ func (x *RecoverKeyResponse) String() string {
 func (*RecoverKeyResponse) ProtoMessage() {}
 
 func (x *RecoverKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[58]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3995,7 +4211,7 @@ func (x *RecoverKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoverKeyResponse.ProtoReflect.Descriptor instead.
 func (*RecoverKeyResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{58}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *RecoverKeyResponse) GetSlot() string {
@@ -4035,7 +4251,7 @@ type SerialRequest struct {
 
 func (x *SerialRequest) Reset() {
 	*x = SerialRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[59]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4047,7 +4263,7 @@ func (x *SerialRequest) String() string {
 func (*SerialRequest) ProtoMessage() {}
 
 func (x *SerialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[59]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4060,7 +4276,7 @@ func (x *SerialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SerialRequest.ProtoReflect.Descriptor instead.
 func (*SerialRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{59}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SerialRequest) GetSerial() string {
@@ -4081,7 +4297,7 @@ type ListCertificatesRequest struct {
 
 func (x *ListCertificatesRequest) Reset() {
 	*x = ListCertificatesRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[60]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4093,7 +4309,7 @@ func (x *ListCertificatesRequest) String() string {
 func (*ListCertificatesRequest) ProtoMessage() {}
 
 func (x *ListCertificatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[60]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4106,7 +4322,7 @@ func (x *ListCertificatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCertificatesRequest.ProtoReflect.Descriptor instead.
 func (*ListCertificatesRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{60}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ListCertificatesRequest) GetCardUuid() string {
@@ -4151,7 +4367,7 @@ type Certificate struct {
 
 func (x *Certificate) Reset() {
 	*x = Certificate{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[61]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4163,7 +4379,7 @@ func (x *Certificate) String() string {
 func (*Certificate) ProtoMessage() {}
 
 func (x *Certificate) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[61]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4176,7 +4392,7 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
 func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{61}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Certificate) GetSerial() string {
@@ -4279,7 +4495,7 @@ type ListCertificatesResponse struct {
 
 func (x *ListCertificatesResponse) Reset() {
 	*x = ListCertificatesResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[62]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4291,7 +4507,7 @@ func (x *ListCertificatesResponse) String() string {
 func (*ListCertificatesResponse) ProtoMessage() {}
 
 func (x *ListCertificatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[62]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4304,7 +4520,7 @@ func (x *ListCertificatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCertificatesResponse.ProtoReflect.Descriptor instead.
 func (*ListCertificatesResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{62}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ListCertificatesResponse) GetCertificates() []*Certificate {
@@ -4324,7 +4540,7 @@ type RevokeCertificateRequest struct {
 
 func (x *RevokeCertificateRequest) Reset() {
 	*x = RevokeCertificateRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[63]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4336,7 +4552,7 @@ func (x *RevokeCertificateRequest) String() string {
 func (*RevokeCertificateRequest) ProtoMessage() {}
 
 func (x *RevokeCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[63]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4349,7 +4565,7 @@ func (x *RevokeCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCertificateRequest.ProtoReflect.Descriptor instead.
 func (*RevokeCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{63}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RevokeCertificateRequest) GetSerial() string {
@@ -4377,7 +4593,7 @@ type IssueCSRRequest struct {
 
 func (x *IssueCSRRequest) Reset() {
 	*x = IssueCSRRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[64]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4389,7 +4605,7 @@ func (x *IssueCSRRequest) String() string {
 func (*IssueCSRRequest) ProtoMessage() {}
 
 func (x *IssueCSRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[64]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4402,7 +4618,7 @@ func (x *IssueCSRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueCSRRequest.ProtoReflect.Descriptor instead.
 func (*IssueCSRRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{64}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *IssueCSRRequest) GetCsrPem() string {
@@ -4436,7 +4652,7 @@ type ListAuditLogsRequest struct {
 
 func (x *ListAuditLogsRequest) Reset() {
 	*x = ListAuditLogsRequest{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[65]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4448,7 +4664,7 @@ func (x *ListAuditLogsRequest) String() string {
 func (*ListAuditLogsRequest) ProtoMessage() {}
 
 func (x *ListAuditLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[65]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4461,7 +4677,7 @@ func (x *ListAuditLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditLogsRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditLogsRequest) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{65}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ListAuditLogsRequest) GetLimit() int32 {
@@ -4493,7 +4709,7 @@ type AuditLog struct {
 
 func (x *AuditLog) Reset() {
 	*x = AuditLog{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[66]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4505,7 +4721,7 @@ func (x *AuditLog) String() string {
 func (*AuditLog) ProtoMessage() {}
 
 func (x *AuditLog) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[66]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4518,7 +4734,7 @@ func (x *AuditLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditLog.ProtoReflect.Descriptor instead.
 func (*AuditLog) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{66}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *AuditLog) GetId() int64 {
@@ -4579,7 +4795,7 @@ type ListAuditLogsResponse struct {
 
 func (x *ListAuditLogsResponse) Reset() {
 	*x = ListAuditLogsResponse{}
-	mi := &file_pivpki_v1_pki_proto_msgTypes[67]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4591,7 +4807,7 @@ func (x *ListAuditLogsResponse) String() string {
 func (*ListAuditLogsResponse) ProtoMessage() {}
 
 func (x *ListAuditLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pivpki_v1_pki_proto_msgTypes[67]
+	mi := &file_pivpki_v1_pki_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4604,7 +4820,7 @@ func (x *ListAuditLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditLogsResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditLogsResponse) Descriptor() ([]byte, []int) {
-	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{67}
+	return file_pivpki_v1_pki_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ListAuditLogsResponse) GetLogs() []*AuditLog {
@@ -4772,7 +4988,24 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\aissuing\x18\x01 \x01(\v2\x14.pivpki.v1.AuthorityR\aissuing\x126\n" +
 	"\vauthorities\x18\x02 \x03(\v2\x14.pivpki.v1.AuthorityR\vauthorities\"9\n" +
 	"\x1aSetAttestationRootsRequest\x12\x1b\n" +
-	"\troots_pem\x18\x01 \x03(\tR\brootsPem\"F\n" +
+	"\troots_pem\x18\x01 \x03(\tR\brootsPem\"\x89\x01\n" +
+	"\n" +
+	"ACMEEABKey\x12\x10\n" +
+	"\x03kid\x18\x01 \x01(\tR\x03kid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
+	"\aused_at\x18\x03 \x01(\tR\x06usedAt\x12\x1d\n" +
+	"\n" +
+	"revoked_at\x18\x04 \x01(\tR\trevokedAt\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x05 \x01(\tR\tcreatedAt\"D\n" +
+	"\x17ListACMEEABKeysResponse\x12)\n" +
+	"\x04keys\x18\x01 \x03(\v2\x15.pivpki.v1.ACMEEABKeyR\x04keys\"9\n" +
+	"\x17CreateACMEEABKeyRequest\x12\x1e\n" +
+	"\x04name\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\x04name\"^\n" +
+	"\x18CreateACMEEABKeyResponse\x12'\n" +
+	"\x03key\x18\x01 \x01(\v2\x15.pivpki.v1.ACMEEABKeyR\x03key\x12\x19\n" +
+	"\bhmac_key\x18\x02 \x01(\tR\ahmacKey\"F\n" +
 	"\x13ExportBundleRequest\x12\x17\n" +
 	"\aca_name\x18\x01 \x01(\tR\x06caName\x12\x16\n" +
 	"\x06format\x18\x02 \x01(\tR\x06format\"i\n" +
@@ -5032,7 +5265,7 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\x06Unlock\x12\x18.pivpki.v1.UnlockRequest\x1a\x10.pivpki.v1.Empty\x12C\n" +
 	"\rListAPITokens\x12\x10.pivpki.v1.Empty\x1a .pivpki.v1.ListAPITokensResponse\x12U\n" +
 	"\x0eCreateAPIToken\x12 .pivpki.v1.CreateAPITokenRequest\x1a!.pivpki.v1.CreateAPITokenResponse\x12D\n" +
-	"\x0eRevokeAPIToken\x12 .pivpki.v1.RevokeAPITokenRequest\x1a\x10.pivpki.v1.Empty2\xf0\x06\n" +
+	"\x0eRevokeAPIToken\x12 .pivpki.v1.RevokeAPITokenRequest\x1a\x10.pivpki.v1.Empty2\xd2\b\n" +
 	"\n" +
 	"PKIService\x12>\n" +
 	"\fGetDashboard\x12\x10.pivpki.v1.Empty\x1a\x1c.pivpki.v1.DashboardResponse\x123\n" +
@@ -5046,7 +5279,10 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\x0eSignOfflineCSR\x12 .pivpki.v1.SignOfflineCSRRequest\x1a!.pivpki.v1.SignOfflineCSRResponse\x12^\n" +
 	"\x11ImportIssuingCert\x12#.pivpki.v1.ImportIssuingCertRequest\x1a$.pivpki.v1.ImportIssuingCertResponse\x12R\n" +
 	"\x13SetAttestationRoots\x12%.pivpki.v1.SetAttestationRootsRequest\x1a\x14.pivpki.v1.PKIConfig\x12O\n" +
-	"\fExportBundle\x12\x1e.pivpki.v1.ExportBundleRequest\x1a\x1f.pivpki.v1.ExportBundleResponse2\xba\x03\n" +
+	"\fExportBundle\x12\x1e.pivpki.v1.ExportBundleRequest\x1a\x1f.pivpki.v1.ExportBundleResponse\x12G\n" +
+	"\x0fListACMEEABKeys\x12\x10.pivpki.v1.Empty\x1a\".pivpki.v1.ListACMEEABKeysResponse\x12[\n" +
+	"\x10CreateACMEEABKey\x12\".pivpki.v1.CreateACMEEABKeyRequest\x1a#.pivpki.v1.CreateACMEEABKeyResponse\x12:\n" +
+	"\x10RevokeACMEEABKey\x12\x14.pivpki.v1.IDRequest\x1a\x10.pivpki.v1.Empty2\xba\x03\n" +
 	"\x11CardholderService\x12G\n" +
 	"\x0fListCardholders\x12\x10.pivpki.v1.Empty\x1a\".pivpki.v1.ListCardholdersResponse\x12<\n" +
 	"\rGetCardholder\x12\x14.pivpki.v1.IDRequest\x1a\x15.pivpki.v1.Cardholder\x12M\n" +
@@ -5095,7 +5331,7 @@ func file_pivpki_v1_pki_proto_rawDescGZIP() []byte {
 	return file_pivpki_v1_pki_proto_rawDescData
 }
 
-var file_pivpki_v1_pki_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
+var file_pivpki_v1_pki_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
 var file_pivpki_v1_pki_proto_goTypes = []any{
 	(*Empty)(nil),                         // 0: pivpki.v1.Empty
 	(*AuthStatusResponse)(nil),            // 1: pivpki.v1.AuthStatusResponse
@@ -5123,169 +5359,181 @@ var file_pivpki_v1_pki_proto_goTypes = []any{
 	(*ImportIssuingCertRequest)(nil),      // 23: pivpki.v1.ImportIssuingCertRequest
 	(*ImportIssuingCertResponse)(nil),     // 24: pivpki.v1.ImportIssuingCertResponse
 	(*SetAttestationRootsRequest)(nil),    // 25: pivpki.v1.SetAttestationRootsRequest
-	(*ExportBundleRequest)(nil),           // 26: pivpki.v1.ExportBundleRequest
-	(*ExportBundleResponse)(nil),          // 27: pivpki.v1.ExportBundleResponse
-	(*IDRequest)(nil),                     // 28: pivpki.v1.IDRequest
-	(*Cardholder)(nil),                    // 29: pivpki.v1.Cardholder
-	(*ListCardholdersResponse)(nil),       // 30: pivpki.v1.ListCardholdersResponse
-	(*CreateCardholderRequest)(nil),       // 31: pivpki.v1.CreateCardholderRequest
-	(*UpdateCardholderRequest)(nil),       // 32: pivpki.v1.UpdateCardholderRequest
-	(*SetFacialImageRequest)(nil),         // 33: pivpki.v1.SetFacialImageRequest
-	(*CardUUIDRequest)(nil),               // 34: pivpki.v1.CardUUIDRequest
-	(*ListCardsRequest)(nil),              // 35: pivpki.v1.ListCardsRequest
-	(*Card)(nil),                          // 36: pivpki.v1.Card
-	(*CardDetail)(nil),                    // 37: pivpki.v1.CardDetail
-	(*ListCardsResponse)(nil),             // 38: pivpki.v1.ListCardsResponse
-	(*CreateCardRequest)(nil),             // 39: pivpki.v1.CreateCardRequest
-	(*RevokeCardRequest)(nil),             // 40: pivpki.v1.RevokeCardRequest
-	(*EnrollmentToken)(nil),               // 41: pivpki.v1.EnrollmentToken
-	(*CreateEnrollmentTokenRequest)(nil),  // 42: pivpki.v1.CreateEnrollmentTokenRequest
-	(*CreateEnrollmentTokenResponse)(nil), // 43: pivpki.v1.CreateEnrollmentTokenResponse
-	(*ListEnrollmentTokensResponse)(nil),  // 44: pivpki.v1.ListEnrollmentTokensResponse
-	(*EscrowedKey)(nil),                   // 45: pivpki.v1.EscrowedKey
-	(*ListEscrowedKeysRequest)(nil),       // 46: pivpki.v1.ListEscrowedKeysRequest
-	(*ListEscrowedKeysResponse)(nil),      // 47: pivpki.v1.ListEscrowedKeysResponse
-	(*EnrollmentTokenRequest)(nil),        // 48: pivpki.v1.EnrollmentTokenRequest
-	(*EnrollmentPlan)(nil),                // 49: pivpki.v1.EnrollmentPlan
-	(*SlotPublicKey)(nil),                 // 50: pivpki.v1.SlotPublicKey
-	(*SubmitPublicKeysRequest)(nil),       // 51: pivpki.v1.SubmitPublicKeysRequest
-	(*IssuedSlot)(nil),                    // 52: pivpki.v1.IssuedSlot
-	(*IssuedArtifacts)(nil),               // 53: pivpki.v1.IssuedArtifacts
-	(*ObjectDigest)(nil),                  // 54: pivpki.v1.ObjectDigest
-	(*CompleteEnrollmentRequest)(nil),     // 55: pivpki.v1.CompleteEnrollmentRequest
-	(*CompleteEnrollmentResponse)(nil),    // 56: pivpki.v1.CompleteEnrollmentResponse
-	(*RecoverKeyRequest)(nil),             // 57: pivpki.v1.RecoverKeyRequest
-	(*RecoverKeyResponse)(nil),            // 58: pivpki.v1.RecoverKeyResponse
-	(*SerialRequest)(nil),                 // 59: pivpki.v1.SerialRequest
-	(*ListCertificatesRequest)(nil),       // 60: pivpki.v1.ListCertificatesRequest
-	(*Certificate)(nil),                   // 61: pivpki.v1.Certificate
-	(*ListCertificatesResponse)(nil),      // 62: pivpki.v1.ListCertificatesResponse
-	(*RevokeCertificateRequest)(nil),      // 63: pivpki.v1.RevokeCertificateRequest
-	(*IssueCSRRequest)(nil),               // 64: pivpki.v1.IssueCSRRequest
-	(*ListAuditLogsRequest)(nil),          // 65: pivpki.v1.ListAuditLogsRequest
-	(*AuditLog)(nil),                      // 66: pivpki.v1.AuditLog
-	(*ListAuditLogsResponse)(nil),         // 67: pivpki.v1.ListAuditLogsResponse
+	(*ACMEEABKey)(nil),                    // 26: pivpki.v1.ACMEEABKey
+	(*ListACMEEABKeysResponse)(nil),       // 27: pivpki.v1.ListACMEEABKeysResponse
+	(*CreateACMEEABKeyRequest)(nil),       // 28: pivpki.v1.CreateACMEEABKeyRequest
+	(*CreateACMEEABKeyResponse)(nil),      // 29: pivpki.v1.CreateACMEEABKeyResponse
+	(*ExportBundleRequest)(nil),           // 30: pivpki.v1.ExportBundleRequest
+	(*ExportBundleResponse)(nil),          // 31: pivpki.v1.ExportBundleResponse
+	(*IDRequest)(nil),                     // 32: pivpki.v1.IDRequest
+	(*Cardholder)(nil),                    // 33: pivpki.v1.Cardholder
+	(*ListCardholdersResponse)(nil),       // 34: pivpki.v1.ListCardholdersResponse
+	(*CreateCardholderRequest)(nil),       // 35: pivpki.v1.CreateCardholderRequest
+	(*UpdateCardholderRequest)(nil),       // 36: pivpki.v1.UpdateCardholderRequest
+	(*SetFacialImageRequest)(nil),         // 37: pivpki.v1.SetFacialImageRequest
+	(*CardUUIDRequest)(nil),               // 38: pivpki.v1.CardUUIDRequest
+	(*ListCardsRequest)(nil),              // 39: pivpki.v1.ListCardsRequest
+	(*Card)(nil),                          // 40: pivpki.v1.Card
+	(*CardDetail)(nil),                    // 41: pivpki.v1.CardDetail
+	(*ListCardsResponse)(nil),             // 42: pivpki.v1.ListCardsResponse
+	(*CreateCardRequest)(nil),             // 43: pivpki.v1.CreateCardRequest
+	(*RevokeCardRequest)(nil),             // 44: pivpki.v1.RevokeCardRequest
+	(*EnrollmentToken)(nil),               // 45: pivpki.v1.EnrollmentToken
+	(*CreateEnrollmentTokenRequest)(nil),  // 46: pivpki.v1.CreateEnrollmentTokenRequest
+	(*CreateEnrollmentTokenResponse)(nil), // 47: pivpki.v1.CreateEnrollmentTokenResponse
+	(*ListEnrollmentTokensResponse)(nil),  // 48: pivpki.v1.ListEnrollmentTokensResponse
+	(*EscrowedKey)(nil),                   // 49: pivpki.v1.EscrowedKey
+	(*ListEscrowedKeysRequest)(nil),       // 50: pivpki.v1.ListEscrowedKeysRequest
+	(*ListEscrowedKeysResponse)(nil),      // 51: pivpki.v1.ListEscrowedKeysResponse
+	(*EnrollmentTokenRequest)(nil),        // 52: pivpki.v1.EnrollmentTokenRequest
+	(*EnrollmentPlan)(nil),                // 53: pivpki.v1.EnrollmentPlan
+	(*SlotPublicKey)(nil),                 // 54: pivpki.v1.SlotPublicKey
+	(*SubmitPublicKeysRequest)(nil),       // 55: pivpki.v1.SubmitPublicKeysRequest
+	(*IssuedSlot)(nil),                    // 56: pivpki.v1.IssuedSlot
+	(*IssuedArtifacts)(nil),               // 57: pivpki.v1.IssuedArtifacts
+	(*ObjectDigest)(nil),                  // 58: pivpki.v1.ObjectDigest
+	(*CompleteEnrollmentRequest)(nil),     // 59: pivpki.v1.CompleteEnrollmentRequest
+	(*CompleteEnrollmentResponse)(nil),    // 60: pivpki.v1.CompleteEnrollmentResponse
+	(*RecoverKeyRequest)(nil),             // 61: pivpki.v1.RecoverKeyRequest
+	(*RecoverKeyResponse)(nil),            // 62: pivpki.v1.RecoverKeyResponse
+	(*SerialRequest)(nil),                 // 63: pivpki.v1.SerialRequest
+	(*ListCertificatesRequest)(nil),       // 64: pivpki.v1.ListCertificatesRequest
+	(*Certificate)(nil),                   // 65: pivpki.v1.Certificate
+	(*ListCertificatesResponse)(nil),      // 66: pivpki.v1.ListCertificatesResponse
+	(*RevokeCertificateRequest)(nil),      // 67: pivpki.v1.RevokeCertificateRequest
+	(*IssueCSRRequest)(nil),               // 68: pivpki.v1.IssueCSRRequest
+	(*ListAuditLogsRequest)(nil),          // 69: pivpki.v1.ListAuditLogsRequest
+	(*AuditLog)(nil),                      // 70: pivpki.v1.AuditLog
+	(*ListAuditLogsResponse)(nil),         // 71: pivpki.v1.ListAuditLogsResponse
 }
 var file_pivpki_v1_pki_proto_depIdxs = []int32{
 	6,  // 0: pivpki.v1.ListAPITokensResponse.tokens:type_name -> pivpki.v1.APIToken
 	6,  // 1: pivpki.v1.CreateAPITokenResponse.token:type_name -> pivpki.v1.APIToken
-	66, // 2: pivpki.v1.DashboardResponse.recent_audit:type_name -> pivpki.v1.AuditLog
+	70, // 2: pivpki.v1.DashboardResponse.recent_audit:type_name -> pivpki.v1.AuditLog
 	12, // 3: pivpki.v1.InitPKIResponse.config:type_name -> pivpki.v1.PKIConfig
 	15, // 4: pivpki.v1.InitPKIResponse.authorities:type_name -> pivpki.v1.Authority
 	15, // 5: pivpki.v1.ListAuthoritiesResponse.authorities:type_name -> pivpki.v1.Authority
 	19, // 6: pivpki.v1.ListCRLsResponse.crls:type_name -> pivpki.v1.CRLInfo
 	15, // 7: pivpki.v1.ImportIssuingCertResponse.issuing:type_name -> pivpki.v1.Authority
 	15, // 8: pivpki.v1.ImportIssuingCertResponse.authorities:type_name -> pivpki.v1.Authority
-	29, // 9: pivpki.v1.ListCardholdersResponse.cardholders:type_name -> pivpki.v1.Cardholder
-	36, // 10: pivpki.v1.CardDetail.card:type_name -> pivpki.v1.Card
-	29, // 11: pivpki.v1.CardDetail.cardholder:type_name -> pivpki.v1.Cardholder
-	61, // 12: pivpki.v1.CardDetail.certificates:type_name -> pivpki.v1.Certificate
-	45, // 13: pivpki.v1.CardDetail.escrowed_keys:type_name -> pivpki.v1.EscrowedKey
-	36, // 14: pivpki.v1.ListCardsResponse.cards:type_name -> pivpki.v1.Card
-	41, // 15: pivpki.v1.CreateEnrollmentTokenResponse.token:type_name -> pivpki.v1.EnrollmentToken
-	41, // 16: pivpki.v1.ListEnrollmentTokensResponse.tokens:type_name -> pivpki.v1.EnrollmentToken
-	45, // 17: pivpki.v1.ListEscrowedKeysResponse.keys:type_name -> pivpki.v1.EscrowedKey
-	36, // 18: pivpki.v1.EnrollmentPlan.card:type_name -> pivpki.v1.Card
-	29, // 19: pivpki.v1.EnrollmentPlan.cardholder:type_name -> pivpki.v1.Cardholder
-	50, // 20: pivpki.v1.SubmitPublicKeysRequest.keys:type_name -> pivpki.v1.SlotPublicKey
-	52, // 21: pivpki.v1.IssuedArtifacts.slots:type_name -> pivpki.v1.IssuedSlot
-	54, // 22: pivpki.v1.CompleteEnrollmentRequest.objects:type_name -> pivpki.v1.ObjectDigest
-	36, // 23: pivpki.v1.CompleteEnrollmentResponse.card:type_name -> pivpki.v1.Card
-	61, // 24: pivpki.v1.ListCertificatesResponse.certificates:type_name -> pivpki.v1.Certificate
-	66, // 25: pivpki.v1.ListAuditLogsResponse.logs:type_name -> pivpki.v1.AuditLog
-	0,  // 26: pivpki.v1.AuthService.Status:input_type -> pivpki.v1.Empty
-	2,  // 27: pivpki.v1.AuthService.Setup:input_type -> pivpki.v1.SetupRequest
-	3,  // 28: pivpki.v1.AuthService.Login:input_type -> pivpki.v1.LoginRequest
-	0,  // 29: pivpki.v1.AuthService.Logout:input_type -> pivpki.v1.Empty
-	5,  // 30: pivpki.v1.AuthService.Unlock:input_type -> pivpki.v1.UnlockRequest
-	0,  // 31: pivpki.v1.AuthService.ListAPITokens:input_type -> pivpki.v1.Empty
-	8,  // 32: pivpki.v1.AuthService.CreateAPIToken:input_type -> pivpki.v1.CreateAPITokenRequest
-	10, // 33: pivpki.v1.AuthService.RevokeAPIToken:input_type -> pivpki.v1.RevokeAPITokenRequest
-	0,  // 34: pivpki.v1.PKIService.GetDashboard:input_type -> pivpki.v1.Empty
-	0,  // 35: pivpki.v1.PKIService.GetConfig:input_type -> pivpki.v1.Empty
-	13, // 36: pivpki.v1.PKIService.InitPKI:input_type -> pivpki.v1.InitPKIRequest
-	0,  // 37: pivpki.v1.PKIService.ListAuthorities:input_type -> pivpki.v1.Empty
-	17, // 38: pivpki.v1.PKIService.CreateIssuingCA:input_type -> pivpki.v1.CreateIssuingCARequest
-	18, // 39: pivpki.v1.PKIService.RotateOCSPResponder:input_type -> pivpki.v1.RotateOCSPRequest
-	0,  // 40: pivpki.v1.PKIService.RegenerateCRLs:input_type -> pivpki.v1.Empty
-	0,  // 41: pivpki.v1.PKIService.ListCRLs:input_type -> pivpki.v1.Empty
-	21, // 42: pivpki.v1.PKIService.SignOfflineCSR:input_type -> pivpki.v1.SignOfflineCSRRequest
-	23, // 43: pivpki.v1.PKIService.ImportIssuingCert:input_type -> pivpki.v1.ImportIssuingCertRequest
-	25, // 44: pivpki.v1.PKIService.SetAttestationRoots:input_type -> pivpki.v1.SetAttestationRootsRequest
-	26, // 45: pivpki.v1.PKIService.ExportBundle:input_type -> pivpki.v1.ExportBundleRequest
-	0,  // 46: pivpki.v1.CardholderService.ListCardholders:input_type -> pivpki.v1.Empty
-	28, // 47: pivpki.v1.CardholderService.GetCardholder:input_type -> pivpki.v1.IDRequest
-	31, // 48: pivpki.v1.CardholderService.CreateCardholder:input_type -> pivpki.v1.CreateCardholderRequest
-	32, // 49: pivpki.v1.CardholderService.UpdateCardholder:input_type -> pivpki.v1.UpdateCardholderRequest
-	28, // 50: pivpki.v1.CardholderService.DeleteCardholder:input_type -> pivpki.v1.IDRequest
-	33, // 51: pivpki.v1.CardholderService.SetFacialImage:input_type -> pivpki.v1.SetFacialImageRequest
-	35, // 52: pivpki.v1.CardService.ListCards:input_type -> pivpki.v1.ListCardsRequest
-	34, // 53: pivpki.v1.CardService.GetCard:input_type -> pivpki.v1.CardUUIDRequest
-	39, // 54: pivpki.v1.CardService.CreateCard:input_type -> pivpki.v1.CreateCardRequest
-	40, // 55: pivpki.v1.CardService.RevokeCard:input_type -> pivpki.v1.RevokeCardRequest
-	34, // 56: pivpki.v1.CardService.DeleteCard:input_type -> pivpki.v1.CardUUIDRequest
-	42, // 57: pivpki.v1.CardService.CreateEnrollmentToken:input_type -> pivpki.v1.CreateEnrollmentTokenRequest
-	0,  // 58: pivpki.v1.CardService.ListEnrollmentTokens:input_type -> pivpki.v1.Empty
-	28, // 59: pivpki.v1.CardService.RevokeEnrollmentToken:input_type -> pivpki.v1.IDRequest
-	46, // 60: pivpki.v1.CardService.ListEscrowedKeys:input_type -> pivpki.v1.ListEscrowedKeysRequest
-	48, // 61: pivpki.v1.EnrollmentService.GetEnrollment:input_type -> pivpki.v1.EnrollmentTokenRequest
-	51, // 62: pivpki.v1.EnrollmentService.SubmitPublicKeys:input_type -> pivpki.v1.SubmitPublicKeysRequest
-	55, // 63: pivpki.v1.EnrollmentService.CompleteEnrollment:input_type -> pivpki.v1.CompleteEnrollmentRequest
-	57, // 64: pivpki.v1.EnrollmentService.RecoverKey:input_type -> pivpki.v1.RecoverKeyRequest
-	60, // 65: pivpki.v1.CertificateService.ListCertificates:input_type -> pivpki.v1.ListCertificatesRequest
-	59, // 66: pivpki.v1.CertificateService.GetCertificate:input_type -> pivpki.v1.SerialRequest
-	63, // 67: pivpki.v1.CertificateService.RevokeCertificate:input_type -> pivpki.v1.RevokeCertificateRequest
-	64, // 68: pivpki.v1.CertificateService.IssueCSR:input_type -> pivpki.v1.IssueCSRRequest
-	65, // 69: pivpki.v1.AuditService.ListAuditLogs:input_type -> pivpki.v1.ListAuditLogsRequest
-	1,  // 70: pivpki.v1.AuthService.Status:output_type -> pivpki.v1.AuthStatusResponse
-	0,  // 71: pivpki.v1.AuthService.Setup:output_type -> pivpki.v1.Empty
-	4,  // 72: pivpki.v1.AuthService.Login:output_type -> pivpki.v1.LoginResponse
-	0,  // 73: pivpki.v1.AuthService.Logout:output_type -> pivpki.v1.Empty
-	0,  // 74: pivpki.v1.AuthService.Unlock:output_type -> pivpki.v1.Empty
-	7,  // 75: pivpki.v1.AuthService.ListAPITokens:output_type -> pivpki.v1.ListAPITokensResponse
-	9,  // 76: pivpki.v1.AuthService.CreateAPIToken:output_type -> pivpki.v1.CreateAPITokenResponse
-	0,  // 77: pivpki.v1.AuthService.RevokeAPIToken:output_type -> pivpki.v1.Empty
-	11, // 78: pivpki.v1.PKIService.GetDashboard:output_type -> pivpki.v1.DashboardResponse
-	12, // 79: pivpki.v1.PKIService.GetConfig:output_type -> pivpki.v1.PKIConfig
-	14, // 80: pivpki.v1.PKIService.InitPKI:output_type -> pivpki.v1.InitPKIResponse
-	16, // 81: pivpki.v1.PKIService.ListAuthorities:output_type -> pivpki.v1.ListAuthoritiesResponse
-	15, // 82: pivpki.v1.PKIService.CreateIssuingCA:output_type -> pivpki.v1.Authority
-	15, // 83: pivpki.v1.PKIService.RotateOCSPResponder:output_type -> pivpki.v1.Authority
-	0,  // 84: pivpki.v1.PKIService.RegenerateCRLs:output_type -> pivpki.v1.Empty
-	20, // 85: pivpki.v1.PKIService.ListCRLs:output_type -> pivpki.v1.ListCRLsResponse
-	22, // 86: pivpki.v1.PKIService.SignOfflineCSR:output_type -> pivpki.v1.SignOfflineCSRResponse
-	24, // 87: pivpki.v1.PKIService.ImportIssuingCert:output_type -> pivpki.v1.ImportIssuingCertResponse
-	12, // 88: pivpki.v1.PKIService.SetAttestationRoots:output_type -> pivpki.v1.PKIConfig
-	27, // 89: pivpki.v1.PKIService.ExportBundle:output_type -> pivpki.v1.ExportBundleResponse
-	30, // 90: pivpki.v1.CardholderService.ListCardholders:output_type -> pivpki.v1.ListCardholdersResponse
-	29, // 91: pivpki.v1.CardholderService.GetCardholder:output_type -> pivpki.v1.Cardholder
-	29, // 92: pivpki.v1.CardholderService.CreateCardholder:output_type -> pivpki.v1.Cardholder
-	29, // 93: pivpki.v1.CardholderService.UpdateCardholder:output_type -> pivpki.v1.Cardholder
-	0,  // 94: pivpki.v1.CardholderService.DeleteCardholder:output_type -> pivpki.v1.Empty
-	0,  // 95: pivpki.v1.CardholderService.SetFacialImage:output_type -> pivpki.v1.Empty
-	38, // 96: pivpki.v1.CardService.ListCards:output_type -> pivpki.v1.ListCardsResponse
-	37, // 97: pivpki.v1.CardService.GetCard:output_type -> pivpki.v1.CardDetail
-	36, // 98: pivpki.v1.CardService.CreateCard:output_type -> pivpki.v1.Card
-	0,  // 99: pivpki.v1.CardService.RevokeCard:output_type -> pivpki.v1.Empty
-	0,  // 100: pivpki.v1.CardService.DeleteCard:output_type -> pivpki.v1.Empty
-	43, // 101: pivpki.v1.CardService.CreateEnrollmentToken:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
-	44, // 102: pivpki.v1.CardService.ListEnrollmentTokens:output_type -> pivpki.v1.ListEnrollmentTokensResponse
-	0,  // 103: pivpki.v1.CardService.RevokeEnrollmentToken:output_type -> pivpki.v1.Empty
-	47, // 104: pivpki.v1.CardService.ListEscrowedKeys:output_type -> pivpki.v1.ListEscrowedKeysResponse
-	49, // 105: pivpki.v1.EnrollmentService.GetEnrollment:output_type -> pivpki.v1.EnrollmentPlan
-	53, // 106: pivpki.v1.EnrollmentService.SubmitPublicKeys:output_type -> pivpki.v1.IssuedArtifacts
-	56, // 107: pivpki.v1.EnrollmentService.CompleteEnrollment:output_type -> pivpki.v1.CompleteEnrollmentResponse
-	58, // 108: pivpki.v1.EnrollmentService.RecoverKey:output_type -> pivpki.v1.RecoverKeyResponse
-	62, // 109: pivpki.v1.CertificateService.ListCertificates:output_type -> pivpki.v1.ListCertificatesResponse
-	61, // 110: pivpki.v1.CertificateService.GetCertificate:output_type -> pivpki.v1.Certificate
-	61, // 111: pivpki.v1.CertificateService.RevokeCertificate:output_type -> pivpki.v1.Certificate
-	61, // 112: pivpki.v1.CertificateService.IssueCSR:output_type -> pivpki.v1.Certificate
-	67, // 113: pivpki.v1.AuditService.ListAuditLogs:output_type -> pivpki.v1.ListAuditLogsResponse
-	70, // [70:114] is the sub-list for method output_type
-	26, // [26:70] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	26, // 9: pivpki.v1.ListACMEEABKeysResponse.keys:type_name -> pivpki.v1.ACMEEABKey
+	26, // 10: pivpki.v1.CreateACMEEABKeyResponse.key:type_name -> pivpki.v1.ACMEEABKey
+	33, // 11: pivpki.v1.ListCardholdersResponse.cardholders:type_name -> pivpki.v1.Cardholder
+	40, // 12: pivpki.v1.CardDetail.card:type_name -> pivpki.v1.Card
+	33, // 13: pivpki.v1.CardDetail.cardholder:type_name -> pivpki.v1.Cardholder
+	65, // 14: pivpki.v1.CardDetail.certificates:type_name -> pivpki.v1.Certificate
+	49, // 15: pivpki.v1.CardDetail.escrowed_keys:type_name -> pivpki.v1.EscrowedKey
+	40, // 16: pivpki.v1.ListCardsResponse.cards:type_name -> pivpki.v1.Card
+	45, // 17: pivpki.v1.CreateEnrollmentTokenResponse.token:type_name -> pivpki.v1.EnrollmentToken
+	45, // 18: pivpki.v1.ListEnrollmentTokensResponse.tokens:type_name -> pivpki.v1.EnrollmentToken
+	49, // 19: pivpki.v1.ListEscrowedKeysResponse.keys:type_name -> pivpki.v1.EscrowedKey
+	40, // 20: pivpki.v1.EnrollmentPlan.card:type_name -> pivpki.v1.Card
+	33, // 21: pivpki.v1.EnrollmentPlan.cardholder:type_name -> pivpki.v1.Cardholder
+	54, // 22: pivpki.v1.SubmitPublicKeysRequest.keys:type_name -> pivpki.v1.SlotPublicKey
+	56, // 23: pivpki.v1.IssuedArtifacts.slots:type_name -> pivpki.v1.IssuedSlot
+	58, // 24: pivpki.v1.CompleteEnrollmentRequest.objects:type_name -> pivpki.v1.ObjectDigest
+	40, // 25: pivpki.v1.CompleteEnrollmentResponse.card:type_name -> pivpki.v1.Card
+	65, // 26: pivpki.v1.ListCertificatesResponse.certificates:type_name -> pivpki.v1.Certificate
+	70, // 27: pivpki.v1.ListAuditLogsResponse.logs:type_name -> pivpki.v1.AuditLog
+	0,  // 28: pivpki.v1.AuthService.Status:input_type -> pivpki.v1.Empty
+	2,  // 29: pivpki.v1.AuthService.Setup:input_type -> pivpki.v1.SetupRequest
+	3,  // 30: pivpki.v1.AuthService.Login:input_type -> pivpki.v1.LoginRequest
+	0,  // 31: pivpki.v1.AuthService.Logout:input_type -> pivpki.v1.Empty
+	5,  // 32: pivpki.v1.AuthService.Unlock:input_type -> pivpki.v1.UnlockRequest
+	0,  // 33: pivpki.v1.AuthService.ListAPITokens:input_type -> pivpki.v1.Empty
+	8,  // 34: pivpki.v1.AuthService.CreateAPIToken:input_type -> pivpki.v1.CreateAPITokenRequest
+	10, // 35: pivpki.v1.AuthService.RevokeAPIToken:input_type -> pivpki.v1.RevokeAPITokenRequest
+	0,  // 36: pivpki.v1.PKIService.GetDashboard:input_type -> pivpki.v1.Empty
+	0,  // 37: pivpki.v1.PKIService.GetConfig:input_type -> pivpki.v1.Empty
+	13, // 38: pivpki.v1.PKIService.InitPKI:input_type -> pivpki.v1.InitPKIRequest
+	0,  // 39: pivpki.v1.PKIService.ListAuthorities:input_type -> pivpki.v1.Empty
+	17, // 40: pivpki.v1.PKIService.CreateIssuingCA:input_type -> pivpki.v1.CreateIssuingCARequest
+	18, // 41: pivpki.v1.PKIService.RotateOCSPResponder:input_type -> pivpki.v1.RotateOCSPRequest
+	0,  // 42: pivpki.v1.PKIService.RegenerateCRLs:input_type -> pivpki.v1.Empty
+	0,  // 43: pivpki.v1.PKIService.ListCRLs:input_type -> pivpki.v1.Empty
+	21, // 44: pivpki.v1.PKIService.SignOfflineCSR:input_type -> pivpki.v1.SignOfflineCSRRequest
+	23, // 45: pivpki.v1.PKIService.ImportIssuingCert:input_type -> pivpki.v1.ImportIssuingCertRequest
+	25, // 46: pivpki.v1.PKIService.SetAttestationRoots:input_type -> pivpki.v1.SetAttestationRootsRequest
+	30, // 47: pivpki.v1.PKIService.ExportBundle:input_type -> pivpki.v1.ExportBundleRequest
+	0,  // 48: pivpki.v1.PKIService.ListACMEEABKeys:input_type -> pivpki.v1.Empty
+	28, // 49: pivpki.v1.PKIService.CreateACMEEABKey:input_type -> pivpki.v1.CreateACMEEABKeyRequest
+	32, // 50: pivpki.v1.PKIService.RevokeACMEEABKey:input_type -> pivpki.v1.IDRequest
+	0,  // 51: pivpki.v1.CardholderService.ListCardholders:input_type -> pivpki.v1.Empty
+	32, // 52: pivpki.v1.CardholderService.GetCardholder:input_type -> pivpki.v1.IDRequest
+	35, // 53: pivpki.v1.CardholderService.CreateCardholder:input_type -> pivpki.v1.CreateCardholderRequest
+	36, // 54: pivpki.v1.CardholderService.UpdateCardholder:input_type -> pivpki.v1.UpdateCardholderRequest
+	32, // 55: pivpki.v1.CardholderService.DeleteCardholder:input_type -> pivpki.v1.IDRequest
+	37, // 56: pivpki.v1.CardholderService.SetFacialImage:input_type -> pivpki.v1.SetFacialImageRequest
+	39, // 57: pivpki.v1.CardService.ListCards:input_type -> pivpki.v1.ListCardsRequest
+	38, // 58: pivpki.v1.CardService.GetCard:input_type -> pivpki.v1.CardUUIDRequest
+	43, // 59: pivpki.v1.CardService.CreateCard:input_type -> pivpki.v1.CreateCardRequest
+	44, // 60: pivpki.v1.CardService.RevokeCard:input_type -> pivpki.v1.RevokeCardRequest
+	38, // 61: pivpki.v1.CardService.DeleteCard:input_type -> pivpki.v1.CardUUIDRequest
+	46, // 62: pivpki.v1.CardService.CreateEnrollmentToken:input_type -> pivpki.v1.CreateEnrollmentTokenRequest
+	0,  // 63: pivpki.v1.CardService.ListEnrollmentTokens:input_type -> pivpki.v1.Empty
+	32, // 64: pivpki.v1.CardService.RevokeEnrollmentToken:input_type -> pivpki.v1.IDRequest
+	50, // 65: pivpki.v1.CardService.ListEscrowedKeys:input_type -> pivpki.v1.ListEscrowedKeysRequest
+	52, // 66: pivpki.v1.EnrollmentService.GetEnrollment:input_type -> pivpki.v1.EnrollmentTokenRequest
+	55, // 67: pivpki.v1.EnrollmentService.SubmitPublicKeys:input_type -> pivpki.v1.SubmitPublicKeysRequest
+	59, // 68: pivpki.v1.EnrollmentService.CompleteEnrollment:input_type -> pivpki.v1.CompleteEnrollmentRequest
+	61, // 69: pivpki.v1.EnrollmentService.RecoverKey:input_type -> pivpki.v1.RecoverKeyRequest
+	64, // 70: pivpki.v1.CertificateService.ListCertificates:input_type -> pivpki.v1.ListCertificatesRequest
+	63, // 71: pivpki.v1.CertificateService.GetCertificate:input_type -> pivpki.v1.SerialRequest
+	67, // 72: pivpki.v1.CertificateService.RevokeCertificate:input_type -> pivpki.v1.RevokeCertificateRequest
+	68, // 73: pivpki.v1.CertificateService.IssueCSR:input_type -> pivpki.v1.IssueCSRRequest
+	69, // 74: pivpki.v1.AuditService.ListAuditLogs:input_type -> pivpki.v1.ListAuditLogsRequest
+	1,  // 75: pivpki.v1.AuthService.Status:output_type -> pivpki.v1.AuthStatusResponse
+	0,  // 76: pivpki.v1.AuthService.Setup:output_type -> pivpki.v1.Empty
+	4,  // 77: pivpki.v1.AuthService.Login:output_type -> pivpki.v1.LoginResponse
+	0,  // 78: pivpki.v1.AuthService.Logout:output_type -> pivpki.v1.Empty
+	0,  // 79: pivpki.v1.AuthService.Unlock:output_type -> pivpki.v1.Empty
+	7,  // 80: pivpki.v1.AuthService.ListAPITokens:output_type -> pivpki.v1.ListAPITokensResponse
+	9,  // 81: pivpki.v1.AuthService.CreateAPIToken:output_type -> pivpki.v1.CreateAPITokenResponse
+	0,  // 82: pivpki.v1.AuthService.RevokeAPIToken:output_type -> pivpki.v1.Empty
+	11, // 83: pivpki.v1.PKIService.GetDashboard:output_type -> pivpki.v1.DashboardResponse
+	12, // 84: pivpki.v1.PKIService.GetConfig:output_type -> pivpki.v1.PKIConfig
+	14, // 85: pivpki.v1.PKIService.InitPKI:output_type -> pivpki.v1.InitPKIResponse
+	16, // 86: pivpki.v1.PKIService.ListAuthorities:output_type -> pivpki.v1.ListAuthoritiesResponse
+	15, // 87: pivpki.v1.PKIService.CreateIssuingCA:output_type -> pivpki.v1.Authority
+	15, // 88: pivpki.v1.PKIService.RotateOCSPResponder:output_type -> pivpki.v1.Authority
+	0,  // 89: pivpki.v1.PKIService.RegenerateCRLs:output_type -> pivpki.v1.Empty
+	20, // 90: pivpki.v1.PKIService.ListCRLs:output_type -> pivpki.v1.ListCRLsResponse
+	22, // 91: pivpki.v1.PKIService.SignOfflineCSR:output_type -> pivpki.v1.SignOfflineCSRResponse
+	24, // 92: pivpki.v1.PKIService.ImportIssuingCert:output_type -> pivpki.v1.ImportIssuingCertResponse
+	12, // 93: pivpki.v1.PKIService.SetAttestationRoots:output_type -> pivpki.v1.PKIConfig
+	31, // 94: pivpki.v1.PKIService.ExportBundle:output_type -> pivpki.v1.ExportBundleResponse
+	27, // 95: pivpki.v1.PKIService.ListACMEEABKeys:output_type -> pivpki.v1.ListACMEEABKeysResponse
+	29, // 96: pivpki.v1.PKIService.CreateACMEEABKey:output_type -> pivpki.v1.CreateACMEEABKeyResponse
+	0,  // 97: pivpki.v1.PKIService.RevokeACMEEABKey:output_type -> pivpki.v1.Empty
+	34, // 98: pivpki.v1.CardholderService.ListCardholders:output_type -> pivpki.v1.ListCardholdersResponse
+	33, // 99: pivpki.v1.CardholderService.GetCardholder:output_type -> pivpki.v1.Cardholder
+	33, // 100: pivpki.v1.CardholderService.CreateCardholder:output_type -> pivpki.v1.Cardholder
+	33, // 101: pivpki.v1.CardholderService.UpdateCardholder:output_type -> pivpki.v1.Cardholder
+	0,  // 102: pivpki.v1.CardholderService.DeleteCardholder:output_type -> pivpki.v1.Empty
+	0,  // 103: pivpki.v1.CardholderService.SetFacialImage:output_type -> pivpki.v1.Empty
+	42, // 104: pivpki.v1.CardService.ListCards:output_type -> pivpki.v1.ListCardsResponse
+	41, // 105: pivpki.v1.CardService.GetCard:output_type -> pivpki.v1.CardDetail
+	40, // 106: pivpki.v1.CardService.CreateCard:output_type -> pivpki.v1.Card
+	0,  // 107: pivpki.v1.CardService.RevokeCard:output_type -> pivpki.v1.Empty
+	0,  // 108: pivpki.v1.CardService.DeleteCard:output_type -> pivpki.v1.Empty
+	47, // 109: pivpki.v1.CardService.CreateEnrollmentToken:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
+	48, // 110: pivpki.v1.CardService.ListEnrollmentTokens:output_type -> pivpki.v1.ListEnrollmentTokensResponse
+	0,  // 111: pivpki.v1.CardService.RevokeEnrollmentToken:output_type -> pivpki.v1.Empty
+	51, // 112: pivpki.v1.CardService.ListEscrowedKeys:output_type -> pivpki.v1.ListEscrowedKeysResponse
+	53, // 113: pivpki.v1.EnrollmentService.GetEnrollment:output_type -> pivpki.v1.EnrollmentPlan
+	57, // 114: pivpki.v1.EnrollmentService.SubmitPublicKeys:output_type -> pivpki.v1.IssuedArtifacts
+	60, // 115: pivpki.v1.EnrollmentService.CompleteEnrollment:output_type -> pivpki.v1.CompleteEnrollmentResponse
+	62, // 116: pivpki.v1.EnrollmentService.RecoverKey:output_type -> pivpki.v1.RecoverKeyResponse
+	66, // 117: pivpki.v1.CertificateService.ListCertificates:output_type -> pivpki.v1.ListCertificatesResponse
+	65, // 118: pivpki.v1.CertificateService.GetCertificate:output_type -> pivpki.v1.Certificate
+	65, // 119: pivpki.v1.CertificateService.RevokeCertificate:output_type -> pivpki.v1.Certificate
+	65, // 120: pivpki.v1.CertificateService.IssueCSR:output_type -> pivpki.v1.Certificate
+	71, // 121: pivpki.v1.AuditService.ListAuditLogs:output_type -> pivpki.v1.ListAuditLogsResponse
+	75, // [75:122] is the sub-list for method output_type
+	28, // [28:75] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_pivpki_v1_pki_proto_init() }
@@ -5299,7 +5547,7 @@ func file_pivpki_v1_pki_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pivpki_v1_pki_proto_rawDesc), len(file_pivpki_v1_pki_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   68,
+			NumMessages:   72,
 			NumExtensions: 0,
 			NumServices:   7,
 		},

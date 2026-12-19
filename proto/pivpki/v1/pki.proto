@@ -89,6 +89,9 @@ service PKIService {
   rpc ImportIssuingCert(ImportIssuingCertRequest) returns (ImportIssuingCertResponse);
   rpc SetAttestationRoots(SetAttestationRootsRequest) returns (PKIConfig);
   rpc ExportBundle(ExportBundleRequest) returns (ExportBundleResponse);
+  rpc ListACMEEABKeys(Empty) returns (ListACMEEABKeysResponse);
+  rpc CreateACMEEABKey(CreateACMEEABKeyRequest) returns (CreateACMEEABKeyResponse);
+  rpc RevokeACMEEABKey(IDRequest) returns (Empty);
 }
 
 message DashboardResponse {
@@ -206,6 +209,27 @@ message ImportIssuingCertResponse {
 
 message SetAttestationRootsRequest {
   repeated string roots_pem = 1;
+}
+
+message ACMEEABKey {
+  string kid = 1;
+  string name = 2;
+  string used_at = 3;
+  string revoked_at = 4;
+  string created_at = 5;
+}
+
+message ListACMEEABKeysResponse {
+  repeated ACMEEABKey keys = 1;
+}
+
+message CreateACMEEABKeyRequest {
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+}
+
+message CreateACMEEABKeyResponse {
+  ACMEEABKey key = 1;
+  string hmac_key = 2; // base64url HMAC-SHA256 secret, returned only once
 }
 
 message ExportBundleRequest {

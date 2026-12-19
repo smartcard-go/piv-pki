@@ -79,6 +79,14 @@ const (
 	PKIServiceSetAttestationRootsProcedure = "/pivpki.v1.PKIService/SetAttestationRoots"
 	// PKIServiceExportBundleProcedure is the procedure name of the PKIService's ExportBundle RPC.
 	PKIServiceExportBundleProcedure = "/pivpki.v1.PKIService/ExportBundle"
+	// PKIServiceListACMEEABKeysProcedure is the procedure name of the PKIService's ListACMEEABKeys RPC.
+	PKIServiceListACMEEABKeysProcedure = "/pivpki.v1.PKIService/ListACMEEABKeys"
+	// PKIServiceCreateACMEEABKeyProcedure is the procedure name of the PKIService's CreateACMEEABKey
+	// RPC.
+	PKIServiceCreateACMEEABKeyProcedure = "/pivpki.v1.PKIService/CreateACMEEABKey"
+	// PKIServiceRevokeACMEEABKeyProcedure is the procedure name of the PKIService's RevokeACMEEABKey
+	// RPC.
+	PKIServiceRevokeACMEEABKeyProcedure = "/pivpki.v1.PKIService/RevokeACMEEABKey"
 	// CardholderServiceListCardholdersProcedure is the procedure name of the CardholderService's
 	// ListCardholders RPC.
 	CardholderServiceListCardholdersProcedure = "/pivpki.v1.CardholderService/ListCardholders"
@@ -537,6 +545,27 @@ var (
 			Procedure:  PKIServiceExportBundleProcedure,
 		}
 	})
+	pKIServiceListACMEEABKeysSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("ListACMEEABKeys"),
+			Procedure:  PKIServiceListACMEEABKeysProcedure,
+		}
+	})
+	pKIServiceCreateACMEEABKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("CreateACMEEABKey"),
+			Procedure:  PKIServiceCreateACMEEABKeyProcedure,
+		}
+	})
+	pKIServiceRevokeACMEEABKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("RevokeACMEEABKey"),
+			Procedure:  PKIServiceRevokeACMEEABKeyProcedure,
+		}
+	})
 )
 
 // PKIServiceClient is a client for the pivpki.v1.PKIService service.
@@ -553,6 +582,9 @@ type PKIServiceClient interface {
 	ImportIssuingCert(context.Context, *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error)
 	SetAttestationRoots(context.Context, *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error)
 	ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error)
+	ListACMEEABKeys(context.Context, *v1.Empty) (*v1.ListACMEEABKeysResponse, error)
+	CreateACMEEABKey(context.Context, *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error)
+	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
 }
 
 // NewPKIServiceClient constructs a client for the pivpki.v1.PKIService service. Multiple service
@@ -575,6 +607,9 @@ type PKIServiceHandler interface {
 	ImportIssuingCert(context.Context, *v1.ImportIssuingCertRequest) (*v1.ImportIssuingCertResponse, error)
 	SetAttestationRoots(context.Context, *v1.SetAttestationRootsRequest) (*v1.PKIConfig, error)
 	ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error)
+	ListACMEEABKeys(context.Context, *v1.Empty) (*v1.ListACMEEABKeysResponse, error)
+	CreateACMEEABKey(context.Context, *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error)
+	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
 }
 
 // RegisterPKIServiceHandler registers svc as the pivpki.v1.PKIService implementation on server.
@@ -593,6 +628,9 @@ func RegisterPKIServiceHandler(server *connect.Server, svc PKIServiceHandler) {
 		connect.Method{Spec: pKIServiceImportIssuingCertSpec(), Handler: adapter.importIssuingCert},
 		connect.Method{Spec: pKIServiceSetAttestationRootsSpec(), Handler: adapter.setAttestationRoots},
 		connect.Method{Spec: pKIServiceExportBundleSpec(), Handler: adapter.exportBundle},
+		connect.Method{Spec: pKIServiceListACMEEABKeysSpec(), Handler: adapter.listACMEEABKeys},
+		connect.Method{Spec: pKIServiceCreateACMEEABKeySpec(), Handler: adapter.createACMEEABKey},
+		connect.Method{Spec: pKIServiceRevokeACMEEABKeySpec(), Handler: adapter.revokeACMEEABKey},
 	)
 }
 
@@ -645,6 +683,18 @@ func (UnimplementedPKIServiceHandler) SetAttestationRoots(context.Context, *v1.S
 
 func (UnimplementedPKIServiceHandler) ExportBundle(context.Context, *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ExportBundle is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) ListACMEEABKeys(context.Context, *v1.Empty) (*v1.ListACMEEABKeysResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ListACMEEABKeys is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) CreateACMEEABKey(context.Context, *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.CreateACMEEABKey is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.RevokeACMEEABKey is not implemented")
 }
 
 type pKIServiceClient struct {
@@ -742,6 +792,30 @@ func (c *pKIServiceClient) SetAttestationRoots(ctx context.Context, req *v1.SetA
 func (c *pKIServiceClient) ExportBundle(ctx context.Context, req *v1.ExportBundleRequest) (*v1.ExportBundleResponse, error) {
 	var res v1.ExportBundleResponse
 	if err := c.client.CallUnary(ctx, pKIServiceExportBundleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) ListACMEEABKeys(ctx context.Context, req *v1.Empty) (*v1.ListACMEEABKeysResponse, error) {
+	var res v1.ListACMEEABKeysResponse
+	if err := c.client.CallUnary(ctx, pKIServiceListACMEEABKeysSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) CreateACMEEABKey(ctx context.Context, req *v1.CreateACMEEABKeyRequest) (*v1.CreateACMEEABKeyResponse, error) {
+	var res v1.CreateACMEEABKeyResponse
+	if err := c.client.CallUnary(ctx, pKIServiceCreateACMEEABKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) RevokeACMEEABKey(ctx context.Context, req *v1.IDRequest) (*v1.Empty, error) {
+	var res v1.Empty
+	if err := c.client.CallUnary(ctx, pKIServiceRevokeACMEEABKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -887,6 +961,42 @@ func (h pKIServiceHandler) exportBundle(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.ExportBundle(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) listACMEEABKeys(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListACMEEABKeys(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) createACMEEABKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateACMEEABKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateACMEEABKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) revokeACMEEABKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IDRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeACMEEABKey(ctx, &req)
 	if err != nil {
 		return err
 	}
