@@ -187,11 +187,11 @@ func (i *Role) UnmarshalText(text []byte) error {
 	return err
 }
 
-const _AlgorithmName = "p256p384rsa2048rsa3072"
+const _AlgorithmName = "p256p384rsa2048rsa3072mldsa65mldsa87"
 
-var _AlgorithmIndex = [...]uint8{0, 4, 8, 15, 22}
+var _AlgorithmIndex = [...]uint8{0, 4, 8, 15, 22, 29, 36}
 
-const _AlgorithmLowerName = "p256p384rsa2048rsa3072"
+const _AlgorithmLowerName = "p256p384rsa2048rsa3072mldsa65mldsa87"
 
 func (i Algorithm) String() string {
 	i -= 1
@@ -209,15 +209,19 @@ func _AlgorithmNoOp() {
 	_ = x[ECCP384-(2)]
 	_ = x[RSA2048-(3)]
 	_ = x[RSA3072-(4)]
+	_ = x[MLDSA65-(5)]
+	_ = x[MLDSA87-(6)]
 }
 
-var _AlgorithmValues = []Algorithm{ECCP256, ECCP384, RSA2048, RSA3072}
+var _AlgorithmValues = []Algorithm{ECCP256, ECCP384, RSA2048, RSA3072, MLDSA65, MLDSA87}
 
 var _AlgorithmNameToValueMap = map[string]Algorithm{
 	_AlgorithmName[0:4]:   ECCP256,
 	_AlgorithmName[4:8]:   ECCP384,
 	_AlgorithmName[8:15]:  RSA2048,
 	_AlgorithmName[15:22]: RSA3072,
+	_AlgorithmName[22:29]: MLDSA65,
+	_AlgorithmName[29:36]: MLDSA87,
 }
 
 var _AlgorithmLowerNameToValueMap = map[string]Algorithm{
@@ -225,6 +229,8 @@ var _AlgorithmLowerNameToValueMap = map[string]Algorithm{
 	_AlgorithmLowerName[4:8]:   ECCP384,
 	_AlgorithmLowerName[8:15]:  RSA2048,
 	_AlgorithmLowerName[15:22]: RSA3072,
+	_AlgorithmLowerName[22:29]: MLDSA65,
+	_AlgorithmLowerName[29:36]: MLDSA87,
 }
 
 var _AlgorithmNames = []string{
@@ -232,6 +238,8 @@ var _AlgorithmNames = []string{
 	_AlgorithmName[4:8],
 	_AlgorithmName[8:15],
 	_AlgorithmName[15:22],
+	_AlgorithmName[22:29],
+	_AlgorithmName[29:36],
 }
 
 // AlgorithmString retrieves an enum value from the enum constants string name.

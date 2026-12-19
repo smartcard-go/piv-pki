@@ -34,6 +34,8 @@ const (
 	ECCP384                      // p384
 	RSA2048                      // rsa2048
 	RSA3072                      // rsa3072
+	MLDSA65                      // mldsa65
+	MLDSA87                      // mldsa87
 )
 
 // Reason is why a certificate is revoked: an RFC 5280 §5.3.1 CRLReason.

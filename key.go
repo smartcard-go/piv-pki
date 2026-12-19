@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -25,8 +26,20 @@ func (a Algorithm) check() (piv.Algorithm, error) {
 		return piv.RSA2048, nil
 	case RSA3072:
 		return piv.RSA3072, nil
+	case MLDSA65, MLDSA87:
+		return 0, fmt.Errorf("algorithm %v: not a PIV card algorithm (p256, p384, rsa2048, rsa3072)", a)
 	}
-	return 0, fmt.Errorf("algorithm %v: not %s", a, strings.Join(AlgorithmStrings(), ", "))
+	return 0, fmt.Errorf("algorithm %v: not a PIV card algorithm (p256, p384, rsa2048, rsa3072)", a)
+}
+
+// checkCA reports whether a is valid for CA and software certificates
+// (SP 800-78-5 classical algorithms plus FIPS 204 ML-DSA-65 and ML-DSA-87).
+func (a Algorithm) checkCA() error {
+	switch a {
+	case ECCP256, ECCP384, RSA2048, RSA3072, MLDSA65, MLDSA87:
+		return nil
+	}
+	return fmt.Errorf("algorithm %v: not %s", a, strings.Join(AlgorithmStrings(), ", "))
 }
 
 // PIV is a's PIV algorithm, for a key generated on a card.
@@ -43,9 +56,12 @@ func (a Algorithm) generate() (crypto.Signer, error) {
 		return rsa.GenerateKey(rand.Reader, 2048)
 	case RSA3072:
 		return rsa.GenerateKey(rand.Reader, 3072)
+	case MLDSA65:
+		return mldsa.GenerateKey(mldsa.MLDSA65())
+	case MLDSA87:
+		return mldsa.GenerateKey(mldsa.MLDSA87())
 	}
-	_, err := a.check()
-	return nil, err
+	return nil, a.checkCA()
 }
 
 // samePublic reports whether key is the private key of cert.

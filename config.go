@@ -183,10 +183,11 @@ func (c *Config) Validate() error {
 	if v.Card > 6*365+1 {
 		errs = append(errs, fmt.Errorf("cards of %d days: FIPS 201-3 has a card last at most six years", v.Card))
 	}
-	for _, a := range []Algorithm{c.Algorithms.CA, c.Algorithms.Card} {
-		if _, err := a.check(); err != nil {
-			errs = append(errs, err)
-		}
+	if err := c.Algorithms.CA.checkCA(); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := c.Algorithms.Card.check(); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

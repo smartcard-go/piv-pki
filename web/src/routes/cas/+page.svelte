@@ -10,6 +10,7 @@
 	let busy = $state(false);
 
 	let newName = $state('');
+	let newAlg = $state('p384');
 	let makeDefault = $state(false);
 
 	let importName = $state('issuing');
@@ -84,7 +85,7 @@
 		busy = true;
 		error = '';
 		try {
-			await pkiApi.createIssuingCA({ name: newName.trim(), rootName: 'root', makeDefault });
+			await pkiApi.createIssuingCA({ name: newName.trim(), rootName: 'root', algorithm: newAlg, makeDefault });
 			newName = '';
 			makeDefault = false;
 			notice = 'Created issuing CA.';
@@ -230,7 +231,17 @@
 	<form onsubmit={createIssuing} class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
 		<label class="space-y-1">
 			<span class="text-xs text-slate-400">New Issuing CA Name</span>
-			<input bind:value={newName} placeholder="issuing-2" required class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+			<input bind:value={newName} placeholder="issuing-pqc" required class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white" />
+		</label>
+		<label class="space-y-1">
+			<span class="text-xs text-slate-400">Algorithm</span>
+			<select bind:value={newAlg} class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white">
+				<option value="p384">ECC P-384 (default)</option>
+				<option value="p256">ECC P-256</option>
+				<option value="mldsa65">ML-DSA-65 (PQC / FIPS 204)</option>
+				<option value="mldsa87">ML-DSA-87 (PQC / FIPS 204)</option>
+				<option value="rsa3072">RSA-3072</option>
+			</select>
 		</label>
 		<label class="flex items-center gap-2 pb-1.5 text-sm text-slate-300">
 			<input type="checkbox" bind:checked={makeDefault} class="rounded border-slate-600" />

@@ -155,6 +155,10 @@ func ParseAlgorithm(s string, def Algorithm) Algorithm {
 		return RSA2048
 	case "rsa3072":
 		return RSA3072
+	case "mldsa65", "ml-dsa-65":
+		return MLDSA65
+	case "mldsa87", "ml-dsa-87":
+		return MLDSA87
 	default:
 		return def
 	}
