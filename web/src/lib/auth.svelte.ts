@@ -7,6 +7,8 @@ export interface AuthState {
 	subject: string;
 	pkiInitialized: boolean;
 	pkiUnlocked: boolean;
+	oidcEnabled: boolean;
+	oidcDisplayName: string;
 }
 
 class AuthStore {
@@ -16,7 +18,9 @@ class AuthStore {
 		authenticated: false,
 		subject: '',
 		pkiInitialized: false,
-		pkiUnlocked: false
+		pkiUnlocked: false,
+		oidcEnabled: false,
+		oidcDisplayName: ''
 	});
 
 	async refresh() {
@@ -28,7 +32,9 @@ class AuthStore {
 				authenticated: res.authenticated,
 				subject: res.subject,
 				pkiInitialized: res.pkiInitialized,
-				pkiUnlocked: res.pkiUnlocked
+				pkiUnlocked: res.pkiUnlocked,
+				oidcEnabled: res.oidcEnabled,
+				oidcDisplayName: res.oidcDisplayName
 			};
 		} catch {
 			this.state.loading = false;

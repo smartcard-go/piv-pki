@@ -6,21 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"tailscale.com/client/local"
 	"tailscale.com/tsnet"
 
-	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 )
 
 type tsnetInstance struct {
 	ln    net.Listener
-	lc    *local.Client
 	fqdn  string
 	close func() error
 }
@@ -93,33 +89,7 @@ func startTSNet(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*tsne
 	}
 	return &tsnetInstance{
 		ln:    ln,
-		lc:    lc,
 		fqdn:  fqdn,
 		close: tsSrv.Close,
 	}, nil
-}
-
-// wrapTSNetWhoIs authenticates requests arriving over the Tailscale listener
-// whose Tailscale user login is in allowUsers, tagging audit events as
-// "tailscale:<login>". Tagged nodes are excluded.
-func wrapTSNetWhoIs(next http.Handler, lc *local.Client, allowUsers []string) http.Handler {
-	if lc == nil || len(allowUsers) == 0 {
-		return next
-	}
-	allowed := make(map[string]bool, len(allowUsers))
-	for _, u := range allowUsers {
-		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {
-			allowed[u] = true
-		}
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if who, err := lc.WhoIs(r.Context(), r.RemoteAddr); err == nil &&
-			who != nil && who.UserProfile != nil && (who.Node == nil || !who.Node.IsTagged()) {
-			login := strings.ToLower(strings.TrimSpace(who.UserProfile.LoginName))
-			if allowed[login] {
-				r = r.WithContext(auth.WithVerifiedSubject(r.Context(), "tailscale:"+who.UserProfile.LoginName))
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }

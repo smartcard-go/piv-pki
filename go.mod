@@ -11,6 +11,7 @@ require (
 	connectrpc.com/otelconnect v0.12.1
 	connectrpc.com/validate v0.9.0
 	github.com/awnumar/memguard v0.23.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/misiektoja/go-acme-server v0.8.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/rs/cors v1.11.1
@@ -26,6 +27,7 @@ require (
 	go.temporal.io/sdk v1.53.0
 	go.temporal.io/server v1.33.0
 	golang.org/x/crypto v0.62.0
+	golang.org/x/oauth2 v0.37.0
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
@@ -108,7 +110,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/gaissmai/bart v0.29.0 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -225,7 +227,6 @@ require (
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920 // indirect
 	golang.org/x/net v0.65.0 // indirect
-	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect

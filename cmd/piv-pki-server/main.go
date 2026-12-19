@@ -33,6 +33,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/est"
 	"github.com/smartcard-go/piv-pki/internal/public"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
@@ -54,6 +55,12 @@ type serverConfig struct {
 	adminPassword     string
 	mtlsHeader        string
 	mtlsAllow         string
+	oidcIssuer        string
+	oidcClientID      string
+	oidcClientSecret  string
+	oidcRedirectURL   string
+	oidcAllowEmails   string
+	oidcDisplayName   string
 	corsOrigins       string
 	reflect           bool
 	acmeEnabled       bool
@@ -74,7 +81,6 @@ type serverConfig struct {
 	tsnetEphemeral    bool
 	tsnetTLS          bool
 	tsnetFunnel       bool
-	tsnetAllowUsers   string
 	maintainInterval  time.Duration
 	logFormat         string
 	temporalMode      string
@@ -89,7 +95,12 @@ type serverConfig struct {
 
 var forbiddenSecretKeys = slices.Concat(
 	clikitcfg.DefaultForbiddenSecretKeys,
-	[]string{"passphrase", "admin-password", "admin_password", "tsnet-authkey", "tsnet_authkey"},
+	[]string{
+		"passphrase",
+		"admin-password", "admin_password",
+		"tsnet-authkey", "tsnet_authkey",
+		"oidc-client-secret", "oidc_client_secret",
+	},
 )
 
 func main() {
@@ -134,6 +145,12 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.adminPassword, "admin-password", "", "Initial admin password (applied only when unconfigured)")
 	pf.StringVar(&cfg.mtlsHeader, "mtls-header", "", "Reverse-proxy header holding client cert SHA-256 hex")
 	pf.StringVar(&cfg.mtlsAllow, "mtls-allow", "", "Comma-separated allowed admin client cert SHA-256 fingerprints")
+	pf.StringVar(&cfg.oidcIssuer, "oidc-issuer", "", "OpenID Connect issuer URL (empty = disabled; e.g. https://auth.example.com)")
+	pf.StringVar(&cfg.oidcClientID, "oidc-client-id", "", "OpenID Connect client ID")
+	pf.StringVar(&cfg.oidcClientSecret, "oidc-client-secret", "", "OpenID Connect client secret (or set PIV_PKI_OIDC_CLIENT_SECRET env var)")
+	pf.StringVar(&cfg.oidcRedirectURL, "oidc-redirect-url", "", "OpenID Connect callback URL (defaults to <scheme>://<host>/auth/oidc/callback)")
+	pf.StringVar(&cfg.oidcAllowEmails, "oidc-allow-emails", "", "Comma-separated allowed OIDC emails or subject IDs (empty = any authenticated user)")
+	pf.StringVar(&cfg.oidcDisplayName, "oidc-display-name", "Single Sign-On (OIDC)", "Label shown on the OIDC sign-in button")
 	pf.StringVar(&cfg.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
 	pf.BoolVar(&cfg.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
 	pf.BoolVar(&cfg.acmeEnabled, "acme", false, "Enable embedded RFC 8555 ACME server at /acme/directory")
@@ -154,7 +171,6 @@ func newRootCmd() *cobra.Command {
 	pf.BoolVar(&cfg.tsnetEphemeral, "tsnet-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
 	pf.BoolVar(&cfg.tsnetTLS, "tsnet-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
 	pf.BoolVar(&cfg.tsnetFunnel, "tsnet-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
-	pf.StringVar(&cfg.tsnetAllowUsers, "tsnet-allow-users", "", "Comma-separated Tailscale user logins allowed passwordless admin access via WhoIs (e.g. user@example.com)")
 	pf.DurationVar(&cfg.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&cfg.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&cfg.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -178,11 +194,17 @@ func newRootCmd() *cobra.Command {
 			s.Row("Listen", cmpOr(cfg.listenAddr, "(disabled)"))
 			s.Row("Public listen", cmpOr(cfg.publicAddr, "(disabled)"))
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
+			s.Row("OIDC issuer", cmpOr(cfg.oidcIssuer, "(disabled)"))
+			if cfg.oidcIssuer != "" {
+				s.Row("OIDC client ID", cfg.oidcClientID)
+				s.Row("OIDC redirect URL", cmpOr(cfg.oidcRedirectURL, "(auto)"))
+				s.Row("OIDC allow emails", cmpOr(cfg.oidcAllowEmails, "(any)"))
+				s.Row("OIDC display name", cfg.oidcDisplayName)
+			}
 			s.Row("Tailscale tsnet", cmpOr(cfg.tsnetHostname, "(disabled)"))
 			if cfg.tsnetHostname != "" {
 				s.Row("Tailscale state dir", cfg.resolvedTSNetDir())
 				s.Row("Tailscale HTTPS", strconv.FormatBool(cfg.tsnetTLS || cfg.tsnetFunnel))
-				s.Row("Tailscale WhoIs admins", cmpOr(cfg.tsnetAllowUsers, "(disabled)"))
 			}
 			s.Row("CORS origins", cmpOr(cfg.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(cfg.reflect))
@@ -227,6 +249,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 			"db":                 "./piv-pki.db",
 			"listen":             "127.0.0.1:8443",
 			"public-listen":      ":8080",
+			"oidc-display-name":  "Single Sign-On (OIDC)",
 			"acme-require-eab":   true,
 			"acme-validity-days": 90,
 			"est-validity-days":  90,
@@ -256,6 +279,14 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	}
 	c.mtlsHeader = v.GetString("mtls-header")
 	c.mtlsAllow = v.GetString("mtls-allow")
+	c.oidcIssuer = v.GetString("oidc-issuer")
+	c.oidcClientID = v.GetString("oidc-client-id")
+	if c.oidcClientSecret == "" {
+		c.oidcClientSecret = os.Getenv("PIV_PKI_OIDC_CLIENT_SECRET")
+	}
+	c.oidcRedirectURL = v.GetString("oidc-redirect-url")
+	c.oidcAllowEmails = v.GetString("oidc-allow-emails")
+	c.oidcDisplayName = v.GetString("oidc-display-name")
 	c.corsOrigins = v.GetString("cors-origins")
 	c.reflect = v.GetBool("reflect")
 	c.acmeEnabled = v.GetBool("acme")
@@ -275,7 +306,6 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.tsnetEphemeral = v.GetBool("tsnet-ephemeral")
 	c.tsnetTLS = v.GetBool("tsnet-tls")
 	c.tsnetFunnel = v.GetBool("tsnet-funnel")
-	c.tsnetAllowUsers = v.GetString("tsnet-allow-users")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -359,8 +389,15 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	if cfg.estEnabled {
 		estHandler = est.NewHandler(engine, authMgr, est.Options{ValidityDays: cfg.estValidityDays})
 	}
+	var oidcHandler *auth.OIDCHandler
+	if strings.TrimSpace(cfg.oidcIssuer) != "" {
+		oidcHandler, err = initOIDCHandler(ctx, cfg, engine, authMgr, log)
+		if err != nil {
+			return err
+		}
+	}
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler)
+	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler, oidcHandler)
 	errCh := make(chan error, 3)
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
@@ -411,12 +448,37 @@ func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	return acmeSrv, nil
 }
 
+func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) (*auth.OIDCHandler, error) {
+	h, err := auth.NewOIDCHandler(ctx, authMgr, auth.OIDCConfig{
+		IssuerURL:    cfg.oidcIssuer,
+		ClientID:     cfg.oidcClientID,
+		ClientSecret: cfg.oidcClientSecret,
+		RedirectURL:  cfg.oidcRedirectURL,
+		AllowEmails:  splitCSV(cfg.oidcAllowEmails),
+		DisplayName:  cfg.oidcDisplayName,
+		OnLogin: func(loginCtx context.Context, subject string) {
+			_ = engine.Queries().InsertAuditLog(loginCtx, sqlcgen.InsertAuditLogParams{
+				Actor:      subject,
+				Action:     "auth.login_oidc",
+				TargetType: "session",
+				TargetID:   subject,
+				Detail:     cfg.oidcIssuer,
+				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+			})
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init OIDC: %w", err)
+	}
+	log.InfoContext(ctx, "OpenID Connect login enabled", "issuer", cfg.oidcIssuer, "display_name", h.DisplayName())
+	return h, nil
+}
+
 func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, cfg *serverConfig, log *slog.Logger, errCh chan<- error) *http.Server {
 	if tsInst == nil {
 		return nil
 	}
-	handler := wrapTSNetWhoIs(h, tsInst.lc, splitCSV(cfg.tsnetAllowUsers))
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		scheme := "https"
 		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
@@ -531,22 +593,30 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
-	apiSrv := api.New(engine, authMgr, api.Options{
+	apiOpts := api.Options{
 		Reflect:     cfg.reflect,
 		CORSOrigins: splitCSV(cfg.corsOrigins),
 		RateLimit:   true,
-	})
+	}
+	if oidcHandler != nil {
+		apiOpts.OIDCEnabled = true
+		apiOpts.OIDCDisplayName = oidcHandler.DisplayName()
+	}
+	apiSrv := api.New(engine, authMgr, apiOpts)
 	handler := apiSrv.Mount(mux)
-	if acmeHandler != nil || estHandler != nil {
+	if acmeHandler != nil || estHandler != nil || oidcHandler != nil {
 		outer := http.NewServeMux()
 		if acmeHandler != nil {
 			outer.Handle("/acme/", acmeHandler)
 		}
 		if estHandler != nil {
 			outer.Handle("/.well-known/est/", estHandler)
+		}
+		if oidcHandler != nil {
+			outer.Handle("/auth/oidc/", oidcHandler)
 		}
 		outer.Handle("/", handler)
 		handler = outer
@@ -570,7 +640,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 
 func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
 	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
-	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled, "oidc", cfg.oidcIssuer != "")
 	var err error
 	if hasTLS {
 		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)

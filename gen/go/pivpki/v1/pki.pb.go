@@ -65,6 +65,8 @@ type AuthStatusResponse struct {
 	Subject         string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
 	PkiInitialized  bool                   `protobuf:"varint,4,opt,name=pki_initialized,json=pkiInitialized,proto3" json:"pki_initialized,omitempty"`
 	PkiUnlocked     bool                   `protobuf:"varint,5,opt,name=pki_unlocked,json=pkiUnlocked,proto3" json:"pki_unlocked,omitempty"`
+	OidcEnabled     bool                   `protobuf:"varint,6,opt,name=oidc_enabled,json=oidcEnabled,proto3" json:"oidc_enabled,omitempty"`
+	OidcDisplayName string                 `protobuf:"bytes,7,opt,name=oidc_display_name,json=oidcDisplayName,proto3" json:"oidc_display_name,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -132,6 +134,20 @@ func (x *AuthStatusResponse) GetPkiUnlocked() bool {
 		return x.PkiUnlocked
 	}
 	return false
+}
+
+func (x *AuthStatusResponse) GetOidcEnabled() bool {
+	if x != nil {
+		return x.OidcEnabled
+	}
+	return false
+}
+
+func (x *AuthStatusResponse) GetOidcDisplayName() string {
+	if x != nil {
+		return x.OidcDisplayName
+	}
+	return ""
 }
 
 type SetupRequest struct {
@@ -5611,13 +5627,15 @@ var File_pivpki_v1_pki_proto protoreflect.FileDescriptor
 const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\n" +
 	"\x13pivpki/v1/pki.proto\x12\tpivpki.v1\x1a\x1bbuf/validate/validate.proto\"\a\n" +
-	"\x05Empty\"\xcb\x01\n" +
+	"\x05Empty\"\x9a\x02\n" +
 	"\x12AuthStatusResponse\x12)\n" +
 	"\x10admin_configured\x18\x01 \x01(\bR\x0fadminConfigured\x12$\n" +
 	"\rauthenticated\x18\x02 \x01(\bR\rauthenticated\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12'\n" +
 	"\x0fpki_initialized\x18\x04 \x01(\bR\x0epkiInitialized\x12!\n" +
-	"\fpki_unlocked\x18\x05 \x01(\bR\vpkiUnlocked\"3\n" +
+	"\fpki_unlocked\x18\x05 \x01(\bR\vpkiUnlocked\x12!\n" +
+	"\foidc_enabled\x18\x06 \x01(\bR\voidcEnabled\x12*\n" +
+	"\x11oidc_display_name\x18\a \x01(\tR\x0foidcDisplayName\"3\n" +
 	"\fSetupRequest\x12#\n" +
 	"\bpassword\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\bR\bpassword\"3\n" +
 	"\fLoginRequest\x12#\n" +

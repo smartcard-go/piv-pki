@@ -84,9 +84,11 @@ var allServices = []string{
 
 // Options configures optional ConnectRPC server features.
 type Options struct {
-	Reflect     bool     // enable gRPC server reflection (v1 + v1alpha)
-	CORSOrigins []string // allowed cross-origin browser origins; empty = same-origin only
-	RateLimit   bool     // enable per-IP rate limiting on auth and enrollment RPCs
+	Reflect         bool     // enable gRPC server reflection (v1 + v1alpha)
+	CORSOrigins     []string // allowed cross-origin browser origins; empty = same-origin only
+	RateLimit       bool     // enable per-IP rate limiting on auth and enrollment RPCs
+	OIDCEnabled     bool     // advertise OpenID Connect browser login in AuthService.Status
+	OIDCDisplayName string   // button label for OIDC login
 }
 
 type ipLimiter struct {

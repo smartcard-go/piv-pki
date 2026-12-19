@@ -30,6 +30,13 @@
 	let mobileOpen = $state(false);
 
 	onMount(() => {
+		const oidcErr = page.url.searchParams.get('oidc_error');
+		if (oidcErr) {
+			toast.error(oidcErr);
+			const clean = new URL(window.location.href);
+			clean.searchParams.delete('oidc_error');
+			window.history.replaceState({}, '', clean.pathname + clean.search);
+		}
 		authStore.refresh();
 	});
 
@@ -150,6 +157,19 @@
 			<button type="submit" disabled={busy} class="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50">
 				{busy ? 'Signing in…' : 'Sign In'}
 			</button>
+			{#if authStore.state.oidcEnabled}
+				<div class="relative flex items-center py-1">
+					<div class="flex-grow border-t border-slate-800"></div>
+					<span class="mx-3 shrink text-xs uppercase tracking-wider text-slate-500">or</span>
+					<div class="flex-grow border-t border-slate-800"></div>
+				</div>
+				<a
+					href="/auth/oidc/login"
+					class="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:border-sky-500/60 hover:bg-slate-800"
+				>
+					Sign in with {authStore.state.oidcDisplayName || 'OpenID Connect'}
+				</a>
+			{/if}
 		</form>
 	</div>
 {:else}

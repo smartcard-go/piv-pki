@@ -33,6 +33,8 @@ func (s *Server) Status(ctx context.Context, _ *v1.Empty) (*v1.AuthStatusRespons
 		Subject:         ra.subject,
 		PkiInitialized:  s.ca.IsInitialized(),
 		PkiUnlocked:     s.ca.IsUnlocked(),
+		OidcEnabled:     s.opts.OIDCEnabled,
+		OidcDisplayName: s.opts.OIDCDisplayName,
 	}, nil
 }
 

@@ -26,6 +26,8 @@ message AuthStatusResponse {
   string subject = 3;
   bool pki_initialized = 4;
   bool pki_unlocked = 5;
+  bool oidc_enabled = 6;
+  string oidc_display_name = 7;
 }
 
 message SetupRequest {

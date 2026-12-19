@@ -253,18 +253,8 @@ func (m *Manager) CreateAPIToken(ctx context.Context, id, name string, expiresIn
 	}, secret, nil
 }
 
-type verifiedSubjectKey struct{}
-
-// WithVerifiedSubject attaches a transport-verified identity (such as a
-// Tailscale tsnet LocalClient.WhoIs match) to ctx. Only trusted in-process
-// listener middleware should call this.
-func WithVerifiedSubject(ctx context.Context, subject string) context.Context {
-	return context.WithValue(ctx, verifiedSubjectKey{}, subject)
-}
-
 // Authenticate inspects an incoming HTTP request (Bearer token, session cookie,
-// mTLS fingerprint, or transport-verified Tailscale identity) and returns
-// (subject, true) if authenticated.
+// or mTLS fingerprint) and returns (subject, true) if authenticated.
 func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (string, bool) {
 	now := time.Now().UTC()
 	if subj, ok := m.authenticateBearer(ctx, r.Header.Get("Authorization"), now); ok {
@@ -275,13 +265,7 @@ func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (string, bo
 			return subj, true
 		}
 	}
-	if subj, ok := m.authenticateMTLS(r); ok {
-		return subj, true
-	}
-	if subj, ok := ctx.Value(verifiedSubjectKey{}).(string); ok && subj != "" {
-		return subj, true
-	}
-	return "", false
+	return m.authenticateMTLS(r)
 }
 
 func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.Time) (string, bool) {
