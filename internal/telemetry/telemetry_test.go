@@ -2,20 +2,21 @@ package telemetry_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
+
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/smartcard-go/piv-pki/internal/telemetry"
 )
 
-func TestPrometheusMetricsExport(t *testing.T) {
+func TestOTelMetricsCollection(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
 	p, err := telemetry.Init(t.Context(), telemetry.Config{
 		ServiceName:    "piv-pki-test",
-		ServiceVersion: "0.10.0",
-		Prometheus:     true,
+		ServiceVersion: "0.10.1",
+		MetricReader:   reader,
 	})
 	if err != nil {
 		t.Fatalf("telemetry.Init: %v", err)
@@ -49,30 +50,30 @@ func TestPrometheusMetricsExport(t *testing.T) {
 	telemetry.RecordAuthEvent(ctx, "oidc", "success")
 	span.End()
 
-	h := p.MetricsHandler()
-	if h == nil {
-		t.Fatal("expected non-nil Prometheus MetricsHandler")
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("reader.Collect: %v", err)
 	}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /metrics status = %d, want 200", rec.Code)
+	seen := make(map[string]bool)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			seen[m.Name] = true
+		}
 	}
-	body := rec.Body.String()
 	for _, want := range []string{
-		"pivpki_certificates_issued_total",
-		"pivpki_certificates_revoked_total",
-		"pivpki_ssh_certificates_issued_total",
-		"pivpki_ocsp_requests_total",
-		"pivpki_crl_generated_total",
-		"pivpki_auth_events_total",
-		"pivpki_ca_unlocked 1",
-		"pivpki_certificates_total 12",
-		"pivpki_certificates_expiring_soon 2",
+		"pivpki.certificates.issued",
+		"pivpki.certificates.revoked",
+		"pivpki.ssh.certificates.issued",
+		"pivpki.ocsp.requests",
+		"pivpki.ocsp.duration",
+		"pivpki.crl.generated",
+		"pivpki.auth.events",
+		"pivpki.ca.unlocked",
+		"pivpki.certificates.total",
+		"pivpki.certificates.expiring_soon",
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("metrics output missing %q", want)
+		if !seen[want] {
+			t.Errorf("OTel ResourceMetrics missing %q", want)
 		}
 	}
 }

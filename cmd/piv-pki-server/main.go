@@ -51,7 +51,6 @@ type serverConfig struct {
 	dbPath            string
 	listenAddr        string
 	publicAddr        string
-	metricsAddr       string
 	otelEndpoint      string
 	otelInsecure      bool
 	tlsCert           string
@@ -148,7 +147,6 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&cfg.dbPath, "db", "./piv-pki.db", "SQLite database path")
 	pf.StringVar(&cfg.listenAddr, "listen", "127.0.0.1:8443", "Admin API and web UI listen address")
 	pf.StringVar(&cfg.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
-	pf.StringVar(&cfg.metricsAddr, "metrics-listen", "", "Prometheus /metrics HTTP listen address (e.g. 127.0.0.1:9090; empty to disable)")
 	pf.StringVar(&cfg.otelEndpoint, "otel-endpoint", "", "OpenTelemetry OTLP gRPC endpoint (e.g. 127.0.0.1:4317; or set OTEL_EXPORTER_OTLP_ENDPOINT)")
 	pf.BoolVar(&cfg.otelInsecure, "otel-insecure", false, "Use plaintext gRPC for OpenTelemetry OTLP exporter")
 	pf.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
@@ -209,7 +207,6 @@ func newRootCmd() *cobra.Command {
 			s.Row("DB", cfg.dbPath)
 			s.Row("Listen", cmpOr(cfg.listenAddr, "(disabled)"))
 			s.Row("Public listen", cmpOr(cfg.publicAddr, "(disabled)"))
-			s.Row("Metrics listen", cmpOr(cfg.metricsAddr, "(disabled)"))
 			s.Row("OTel OTLP endpoint", cmpOr(cfg.otelEndpoint, "(disabled)"))
 			s.Row("TLS enabled", strconv.FormatBool(cfg.tlsCert != "" && cfg.tlsKey != ""))
 			s.Row("OIDC issuer", cmpOr(cfg.oidcIssuer, "(disabled)"))
@@ -293,7 +290,6 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.dbPath = v.GetString("db")
 	c.listenAddr = v.GetString("listen")
 	c.publicAddr = v.GetString("public-listen")
-	c.metricsAddr = v.GetString("metrics-listen")
 	c.otelEndpoint = v.GetString("otel-endpoint")
 	c.otelInsecure = v.GetBool("otel-insecure")
 	c.tlsCert = v.GetString("tls-cert")
@@ -443,13 +439,12 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	cliLoginHandler := initCLILoginHandler(engine, authMgr)
 
 	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler, oidcHandler, webauthnHandler, cliLoginHandler)
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 3)
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 	}
 	tsHTTP := serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	pubSrv := servePublicHTTP(ctx, cfg, engine, log, errCh)
-	metricsSrv := serveMetricsHTTP(ctx, cfg, telProv, log, errCh)
 
 	select {
 	case <-ctx.Done():
@@ -461,15 +456,15 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	shutdownServers(shutCtx, cfg.listenAddr != "", adminSrv, tsHTTP, pubSrv, metricsSrv)
+	shutdownServers(shutCtx, cfg.listenAddr != "", adminSrv, tsHTTP, pubSrv)
 	return nil
 }
 
-func shutdownServers(ctx context.Context, hasAdmin bool, adminSrv, tsHTTP, pubSrv, metricsSrv *http.Server) {
+func shutdownServers(ctx context.Context, hasAdmin bool, adminSrv, tsHTTP, pubSrv *http.Server) {
 	if hasAdmin && adminSrv != nil {
 		_ = adminSrv.Shutdown(ctx)
 	}
-	for _, s := range []*http.Server{tsHTTP, pubSrv, metricsSrv} {
+	for _, s := range []*http.Server{tsHTTP, pubSrv} {
 		if s != nil {
 			_ = s.Shutdown(ctx)
 		}
@@ -482,13 +477,12 @@ func initTelemetry(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*t
 		ServiceVersion: version,
 		OTLPEndpoint:   cfg.otelEndpoint,
 		OTLPInsecure:   cfg.otelInsecure,
-		Prometheus:     cfg.metricsAddr != "",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init telemetry: %w", err)
 	}
-	if cfg.otelEndpoint != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || cfg.metricsAddr != "" {
-		log.InfoContext(ctx, "OpenTelemetry initialized", "otlp_endpoint", cmpOr(cfg.otelEndpoint, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")), "prometheus", cfg.metricsAddr != "")
+	if ep := cmpOr(cfg.otelEndpoint, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")); ep != "" {
+		log.InfoContext(ctx, "OpenTelemetry OTLP exporter initialized", "otlp_endpoint", ep)
 	}
 	return p, nil
 }
@@ -629,26 +623,6 @@ func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("public server: %w", err)
-		}
-	}()
-	return srv
-}
-
-func serveMetricsHTTP(ctx context.Context, cfg *serverConfig, telProv *telemetry.Provider, log *slog.Logger, errCh chan<- error) *http.Server {
-	if cfg.metricsAddr == "" || telProv == nil || telProv.MetricsHandler() == nil {
-		return nil
-	}
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", telProv.MetricsHandler())
-	srv := &http.Server{
-		Addr:              cfg.metricsAddr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		log.InfoContext(ctx, "Prometheus metrics server listening", "addr", cfg.metricsAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- fmt.Errorf("metrics server: %w", err)
 		}
 	}()
 	return srv
