@@ -439,7 +439,7 @@ func (h *OIDCHandler) resolvedRedirectURL(r *http.Request) string {
 }
 
 func isRequestSecure(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return trustedProxiesFromCtx(r.Context()).IsRequestSecure(r)
 }
 
 func clearOIDCTxCookie(w http.ResponseWriter, secure bool) {

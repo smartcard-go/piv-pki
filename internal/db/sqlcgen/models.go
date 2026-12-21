@@ -76,6 +76,8 @@ type AuditLog struct {
 	TargetID   string `json:"target_id"`
 	Detail     string `json:"detail"`
 	CreatedAt  string `json:"created_at"`
+	PrevHash   string `json:"prev_hash"`
+	EntryHash  string `json:"entry_hash"`
 }
 
 type Authority struct {

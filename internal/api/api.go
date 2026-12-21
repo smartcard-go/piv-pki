@@ -4,11 +4,9 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	connect "connectrpc.com/connect/v2"
@@ -19,7 +17,6 @@ import (
 	"connectrpc.com/otelconnect"
 	"connectrpc.com/validate"
 	"github.com/rs/cors"
-	"golang.org/x/time/rate"
 
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
 	"github.com/smartcard-go/piv-pki/internal/auth"
@@ -104,46 +101,11 @@ type Options struct {
 	Reflect                bool                       // enable gRPC server reflection (v1 + v1alpha)
 	CORSOrigins            []string                   // allowed cross-origin browser origins; empty = same-origin only
 	RateLimit              bool                       // enable per-IP rate limiting on auth and enrollment RPCs
+	TrustedProxies         *auth.TrustedProxies       // reverse proxy CIDRs allowed to set X-Forwarded-For / X-Forwarded-Proto
+	ScriptCSPHashes        []string                   // 'sha256-...' hashes of allowed inline bootstrap scripts (no 'unsafe-inline')
 	OIDCEnabled            bool                       // advertise OpenID Connect browser login in AuthService.Status
 	OIDCDisplayName        string                     // button label for OIDC login
 	HasWebAuthnCredentials func(context.Context) bool // reports whether passkey login should be advertised
-}
-
-type ipLimiter struct {
-	mu       sync.Mutex
-	limiters map[string]*limiterEntry
-}
-
-type limiterEntry struct {
-	lim      *rate.Limiter
-	lastSeen time.Time
-}
-
-func (l *ipLimiter) allow(ip string) bool {
-	if ip == "" {
-		ip = "local"
-	}
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.limiters == nil {
-		l.limiters = make(map[string]*limiterEntry)
-	}
-	if len(l.limiters) > 4096 {
-		for k, v := range l.limiters {
-			if now.Sub(v.lastSeen) > 10*time.Minute {
-				delete(l.limiters, k)
-			}
-		}
-	}
-	e, ok := l.limiters[ip]
-	if !ok {
-		// 10 requests/minute sustained with a burst of 15.
-		e = &limiterEntry{lim: rate.NewLimiter(rate.Every(6*time.Second), 15)}
-		l.limiters[ip] = e
-	}
-	e.lastSeen = now
-	return e.lim.Allow()
 }
 
 // Server wraps the CA engine and authenticator and implements all ConnectRPC v2 services.
@@ -151,7 +113,7 @@ type Server struct {
 	ca      *ca.Engine
 	auth    auth.Authenticator
 	opts    Options
-	limiter ipLimiter
+	limiter *auth.IPRateLimiter
 }
 
 // New constructs a Server with optional ConnectRPC server configuration.
@@ -160,7 +122,12 @@ func New(engine *ca.Engine, authMgr auth.Authenticator, opts ...Options) *Server
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return &Server{ca: engine, auth: authMgr, opts: o}
+	return &Server{
+		ca:      engine,
+		auth:    authMgr,
+		opts:    o,
+		limiter: auth.NewIPRateLimiter(6*time.Second, 15),
+	}
 }
 
 // ConnectServer constructs the configured *connect.Server with all services,
@@ -202,12 +169,18 @@ func (s *Server) ConnectServer() *connect.Server {
 func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 	connecthttp.Mount(mux, s.ConnectServer(), connecthttp.WithReadMaxBytes(12<<20))
 
+	scriptSrc := "'self'"
+	if len(s.opts.ScriptCSPHashes) > 0 {
+		scriptSrc += " " + strings.Join(s.opts.ScriptCSPHashes, " ")
+	}
+	cspHeader := "default-src 'self'; script-src " + scriptSrc + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hdr := w.Header()
 		hdr.Set("X-Content-Type-Options", "nosniff")
 		hdr.Set("X-Frame-Options", "DENY")
 		hdr.Set("Referrer-Policy", "no-referrer")
-		hdr.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+		hdr.Set("Content-Security-Policy", cspHeader)
 		if r.TLS != nil {
 			hdr.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 		}
@@ -215,13 +188,9 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 			hdr.Set("Cache-Control", "no-store")
 		}
 
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
 		ra := reqAuth{
-			secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-			clientIP: host,
+			secure:   s.opts.TrustedProxies.IsRequestSecure(r),
+			clientIP: s.opts.TrustedProxies.ClientIP(r),
 		}
 		if c, err := r.Cookie(auth.SessionCookieName); err == nil {
 			ra.sessionCookie = c.Value
@@ -264,7 +233,7 @@ func (s *Server) rateLimitInterceptor(next connect.ServerFunc) connect.ServerFun
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		if rateLimitedProcedures[spec.Procedure] {
 			ip := authFromCtx(ctx).clientIP
-			if !s.limiter.allow(ip) {
+			if !s.limiter.Allow(ip) {
 				return connect.NewError(connect.CodeResourceExhausted, "too many requests; try again shortly")
 			}
 		}

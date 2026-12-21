@@ -570,6 +570,7 @@ message IssueCSRRequest {
 // ---------------------------------------------------------------------------
 service AuditService {
   rpc ListAuditLogs(ListAuditLogsRequest) returns (ListAuditLogsResponse);
+  rpc VerifyAuditChain(Empty) returns (VerifyAuditChainResponse);
 }
 
 message ListAuditLogsRequest {
@@ -585,10 +586,20 @@ message AuditLog {
   string target_id = 5;
   string detail = 6;
   string created_at = 7;
+  string entry_hash = 8;
 }
 
 message ListAuditLogsResponse {
   repeated AuditLog logs = 1;
+}
+
+message VerifyAuditChainResponse {
+  bool valid = 1;
+  int64 total_entries = 2;
+  int64 verified_entries = 3;
+  int64 legacy_entries = 4;
+  int64 broken_at_id = 5;
+  string message = 6;
 }
 
 message ACMEAccountInfo {

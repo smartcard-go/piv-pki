@@ -20,3 +20,45 @@ jobs:
       id-token: write     # to sign the provenance
       attestations: write # to store it
     uses: smartcard-go/.github/.github/workflows/go-release.yaml@11da5f374c62adcd524d820fca139f5ba912fc27061d12feba6464a1990c34a1 # v1.2.0
+
+  sbom-and-sign:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write     # upload SBOM and Cosign bundles to the GitHub release
+      id-token: write     # keyless Cosign signing + SBOM attestation
+      attestations: write # store SPDX SBOM attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          format: spdx-json
+          output-file: piv-pki-${{ github.ref_name }}.spdx.json
+          upload-artifact: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Download checksums and sign with Cosign (keyless)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'checksums.txt'
+          cosign sign-blob --yes --bundle checksums.txt.bundle checksums.txt
+          cosign sign-blob --yes --bundle "piv-pki-${TAG}.spdx.json.bundle" "piv-pki-${TAG}.spdx.json"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            checksums.txt.bundle \
+            "piv-pki-${TAG}.spdx.json" \
+            "piv-pki-${TAG}.spdx.json.bundle"
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: checksums.txt
+          sbom-path: piv-pki-${{ github.ref_name }}.spdx.json

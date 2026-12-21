@@ -177,6 +177,7 @@ func toProtoAudit(l *sqlcgen.AuditLog) *v1.AuditLog {
 		TargetId:   l.TargetID,
 		Detail:     l.Detail,
 		CreatedAt:  l.CreatedAt,
+		EntryHash:  l.EntryHash,
 	}
 }
 

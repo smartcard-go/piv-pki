@@ -58,7 +58,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.SetVersionTemplate("piv-pki-server {{.Version}}\n")
 	cfg.registerFlags(root)
-	root.AddCommand(cfg.configCmd())
+	root.AddCommand(cfg.configCmd(), cfg.tpmCmd())
 	return root
 }
 
@@ -146,7 +146,12 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	webauthnHandler := initWebAuthnHandler(engine, authMgr)
 	cliLoginHandler := initCLILoginHandler(engine, authMgr)
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr, acmeHandler, estHandler, oidcHandler, webauthnHandler, cliLoginHandler)
+	trustedProxies, err := auth.ParseTrustedProxies(splitCSV(cfg.trustedProxies))
+	if err != nil {
+		return err
+	}
+
+	adminSrv := buildAdminServer(cfg, engine, authMgr, trustedProxies, acmeHandler, estHandler, oidcHandler, webauthnHandler, cliLoginHandler)
 	errCh := make(chan error, 3)
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)

@@ -162,6 +162,9 @@ const (
 	CertificateServiceIssueCSRProcedure = "/pivpki.v1.CertificateService/IssueCSR"
 	// AuditServiceListAuditLogsProcedure is the procedure name of the AuditService's ListAuditLogs RPC.
 	AuditServiceListAuditLogsProcedure = "/pivpki.v1.AuditService/ListAuditLogs"
+	// AuditServiceVerifyAuditChainProcedure is the procedure name of the AuditService's
+	// VerifyAuditChain RPC.
+	AuditServiceVerifyAuditChainProcedure = "/pivpki.v1.AuditService/VerifyAuditChain"
 	// SSHServiceListSSHAuthoritiesProcedure is the procedure name of the SSHService's
 	// ListSSHAuthorities RPC.
 	SSHServiceListSSHAuthoritiesProcedure = "/pivpki.v1.SSHService/ListSSHAuthorities"
@@ -2023,11 +2026,19 @@ var (
 			Procedure:  AuditServiceListAuditLogsProcedure,
 		}
 	})
+	auditServiceVerifyAuditChainSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("AuditService").Methods().ByName("VerifyAuditChain"),
+			Procedure:  AuditServiceVerifyAuditChainProcedure,
+		}
+	})
 )
 
 // AuditServiceClient is a client for the pivpki.v1.AuditService service.
 type AuditServiceClient interface {
 	ListAuditLogs(context.Context, *v1.ListAuditLogsRequest) (*v1.ListAuditLogsResponse, error)
+	VerifyAuditChain(context.Context, *v1.Empty) (*v1.VerifyAuditChainResponse, error)
 }
 
 // NewAuditServiceClient constructs a client for the pivpki.v1.AuditService service. Multiple
@@ -2039,6 +2050,7 @@ func NewAuditServiceClient(client *connect.Client) AuditServiceClient {
 // AuditServiceHandler is an implementation of the pivpki.v1.AuditService service.
 type AuditServiceHandler interface {
 	ListAuditLogs(context.Context, *v1.ListAuditLogsRequest) (*v1.ListAuditLogsResponse, error)
+	VerifyAuditChain(context.Context, *v1.Empty) (*v1.VerifyAuditChainResponse, error)
 }
 
 // RegisterAuditServiceHandler registers svc as the pivpki.v1.AuditService implementation on server.
@@ -2046,6 +2058,7 @@ func RegisterAuditServiceHandler(server *connect.Server, svc AuditServiceHandler
 	adapter := auditServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: auditServiceListAuditLogsSpec(), Handler: adapter.listAuditLogs},
+		connect.Method{Spec: auditServiceVerifyAuditChainSpec(), Handler: adapter.verifyAuditChain},
 	)
 }
 
@@ -2054,6 +2067,10 @@ type UnimplementedAuditServiceHandler struct{}
 
 func (UnimplementedAuditServiceHandler) ListAuditLogs(context.Context, *v1.ListAuditLogsRequest) (*v1.ListAuditLogsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.AuditService.ListAuditLogs is not implemented")
+}
+
+func (UnimplementedAuditServiceHandler) VerifyAuditChain(context.Context, *v1.Empty) (*v1.VerifyAuditChainResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.AuditService.VerifyAuditChain is not implemented")
 }
 
 type auditServiceClient struct {
@@ -2068,6 +2085,14 @@ func (c *auditServiceClient) ListAuditLogs(ctx context.Context, req *v1.ListAudi
 	return &res, nil
 }
 
+func (c *auditServiceClient) VerifyAuditChain(ctx context.Context, req *v1.Empty) (*v1.VerifyAuditChainResponse, error) {
+	var res v1.VerifyAuditChainResponse
+	if err := c.client.CallUnary(ctx, auditServiceVerifyAuditChainSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type auditServiceHandler struct{ svc AuditServiceHandler }
 
 func (h auditServiceHandler) listAuditLogs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -2076,6 +2101,18 @@ func (h auditServiceHandler) listAuditLogs(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.ListAuditLogs(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h auditServiceHandler) verifyAuditChain(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.VerifyAuditChain(ctx, &req)
 	if err != nil {
 		return err
 	}

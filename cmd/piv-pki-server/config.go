@@ -24,9 +24,12 @@ type serverConfig struct {
 	tlsCert           string
 	tlsKey            string
 	passphraseFile    string
+	tpmDevice         string
+	tpmPassphraseBlob string
 	adminPassword     string
 	mtlsHeader        string
 	mtlsAllow         string
+	trustedProxies    string
 	oidcIssuer        string
 	oidcClientID      string
 	oidcClientSecret  string
@@ -90,9 +93,12 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
 	pf.StringVar(&c.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
 	pf.StringVar(&c.passphraseFile, "passphrase-file", "", "File containing CA key passphrase for unattended unlock")
+	pf.StringVar(&c.tpmDevice, "tpm-device", "", "TPM 2.0 device path (default: platform default, e.g. /dev/tpmrm0)")
+	pf.StringVar(&c.tpmPassphraseBlob, "tpm-passphrase-blob", "", "TPM-sealed CA passphrase blob produced by 'piv-pki-server tpm seal'")
 	pf.StringVar(&c.adminPassword, "admin-password", "", "Initial admin password (applied only when unconfigured)")
 	pf.StringVar(&c.mtlsHeader, "mtls-header", "", "Reverse-proxy header holding client cert SHA-256 hex")
 	pf.StringVar(&c.mtlsAllow, "mtls-allow", "", "Comma-separated allowed admin client cert SHA-256 fingerprints")
+	pf.StringVar(&c.trustedProxies, "trusted-proxies", "", "Comma-separated CIDR ranges of reverse proxies allowed to set X-Forwarded-For / X-Forwarded-Proto")
 	pf.StringVar(&c.oidcIssuer, "oidc-issuer", "", "OpenID Connect issuer URL (empty = disabled; e.g. https://auth.example.com)")
 	pf.StringVar(&c.oidcClientID, "oidc-client-id", "", "OpenID Connect client ID")
 	pf.StringVar(&c.oidcClientSecret, "oidc-client-secret", "", "OpenID Connect client secret (or set PIV_PKI_OIDC_CLIENT_SECRET env var)")
@@ -149,6 +155,8 @@ func (c *serverConfig) configCmd() *cobra.Command {
 			s.Row("Public listen", cmpOr(c.publicAddr, "(disabled)"))
 			s.Row("OTel OTLP endpoint", cmpOr(c.otelEndpoint, "(disabled)"))
 			s.Row("TLS enabled", strconv.FormatBool(c.tlsCert != "" && c.tlsKey != ""))
+			s.Row("TPM passphrase blob", cmpOr(c.tpmPassphraseBlob, "(disabled)"))
+			s.Row("Trusted proxies", cmpOr(c.trustedProxies, "(loopback only)"))
 			s.Row("OIDC issuer", cmpOr(c.oidcIssuer, "(disabled)"))
 			if c.oidcIssuer != "" {
 				s.Row("OIDC client ID", c.oidcClientID)
@@ -234,11 +242,14 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.tlsCert = v.GetString("tls-cert")
 	c.tlsKey = v.GetString("tls-key")
 	c.passphraseFile = v.GetString("passphrase-file")
+	c.tpmDevice = v.GetString("tpm-device")
+	c.tpmPassphraseBlob = v.GetString("tpm-passphrase-blob")
 	if c.adminPassword == "" {
 		c.adminPassword = os.Getenv("PIV_PKI_ADMIN_PASSWORD")
 	}
 	c.mtlsHeader = v.GetString("mtls-header")
 	c.mtlsAllow = v.GetString("mtls-allow")
+	c.trustedProxies = v.GetString("trusted-proxies")
 	c.oidcIssuer = v.GetString("oidc-issuer")
 	c.oidcClientID = v.GetString("oidc-client-id")
 	if c.oidcClientSecret == "" {

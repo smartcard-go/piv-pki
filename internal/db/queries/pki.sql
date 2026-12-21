@@ -207,11 +207,17 @@ UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL;
 
 -- Audit Logs
 -- name: InsertAuditLog :exec
-INSERT INTO audit_logs (actor, action, target_type, target_id, detail, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO audit_logs (actor, action, target_type, target_id, detail, created_at, prev_hash, entry_hash)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetLastAuditHash :one
+SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1;
 
 -- name: ListAuditLogs :many
 SELECT * FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?;
+
+-- name: ListAuditLogsAsc :many
+SELECT * FROM audit_logs ORDER BY id ASC;
 
 -- ACME EAB Keys
 -- name: InsertACMEEABKey :exec

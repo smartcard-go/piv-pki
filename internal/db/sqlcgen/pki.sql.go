@@ -424,6 +424,17 @@ func (q *Queries) GetEscrowedKey(ctx context.Context, id string) (EscrowedKey, e
 	return i, err
 }
 
+const getLastAuditHash = `-- name: GetLastAuditHash :one
+SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1
+`
+
+func (q *Queries) GetLastAuditHash(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, getLastAuditHash)
+	var entry_hash string
+	err := row.Scan(&entry_hash)
+	return entry_hash, err
+}
+
 const getLatestCRL = `-- name: GetLatestCRL :one
 SELECT id, issuer, crl_number, is_delta, base_crl_number, der, this_update, next_update, created_at FROM crls WHERE issuer = ? AND is_delta = ? ORDER BY crl_number DESC LIMIT 1
 `
@@ -682,8 +693,8 @@ func (q *Queries) InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) 
 }
 
 const insertAuditLog = `-- name: InsertAuditLog :exec
-INSERT INTO audit_logs (actor, action, target_type, target_id, detail, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO audit_logs (actor, action, target_type, target_id, detail, created_at, prev_hash, entry_hash)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAuditLogParams struct {
@@ -693,6 +704,8 @@ type InsertAuditLogParams struct {
 	TargetID   string `json:"target_id"`
 	Detail     string `json:"detail"`
 	CreatedAt  string `json:"created_at"`
+	PrevHash   string `json:"prev_hash"`
+	EntryHash  string `json:"entry_hash"`
 }
 
 // Audit Logs
@@ -704,6 +717,8 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 		arg.TargetID,
 		arg.Detail,
 		arg.CreatedAt,
+		arg.PrevHash,
+		arg.EntryHash,
 	)
 	return err
 }
@@ -1190,7 +1205,7 @@ func (q *Queries) ListAPITokens(ctx context.Context) ([]ApiToken, error) {
 }
 
 const listAuditLogs = `-- name: ListAuditLogs :many
-SELECT id, actor, "action", target_type, target_id, detail, created_at FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?
+SELECT id, actor, "action", target_type, target_id, detail, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?
 `
 
 type ListAuditLogsParams struct {
@@ -1215,6 +1230,45 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 			&i.TargetID,
 			&i.Detail,
 			&i.CreatedAt,
+			&i.PrevHash,
+			&i.EntryHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditLogsAsc = `-- name: ListAuditLogsAsc :many
+SELECT id, actor, "action", target_type, target_id, detail, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC
+`
+
+func (q *Queries) ListAuditLogsAsc(ctx context.Context) ([]AuditLog, error) {
+	rows, err := q.db.QueryContext(ctx, listAuditLogsAsc)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.Actor,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.Detail,
+			&i.CreatedAt,
+			&i.PrevHash,
+			&i.EntryHash,
 		); err != nil {
 			return nil, err
 		}

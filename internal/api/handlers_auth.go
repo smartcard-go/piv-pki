@@ -104,14 +104,7 @@ func (s *Server) CreateAPIToken(ctx context.Context, req *v1.CreateAPITokenReque
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	_ = s.ca.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
-		Actor:      authFromCtx(ctx).subject,
-		Action:     "auth.create_token",
-		TargetType: "api_token",
-		TargetID:   rec.ID,
-		Detail:     rec.Name,
-		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-	})
+	s.ca.Audit(ctx, authFromCtx(ctx).subject, "auth.create_token", "api_token", rec.ID, rec.Name)
 	return &v1.CreateAPITokenResponse{Token: toProtoAPIToken(&rec), Secret: secret}, nil
 }
 
@@ -124,13 +117,6 @@ func (s *Server) RevokeAPIToken(ctx context.Context, req *v1.RevokeAPITokenReque
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
-	_ = s.ca.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
-		Actor:      authFromCtx(ctx).subject,
-		Action:     "auth.revoke_token",
-		TargetType: "api_token",
-		TargetID:   req.GetId(),
-		Detail:     "",
-		CreatedAt:  nowStr,
-	})
+	s.ca.Audit(ctx, authFromCtx(ctx).subject, "auth.revoke_token", "api_token", req.GetId(), "")
 	return &v1.Empty{}, nil
 }

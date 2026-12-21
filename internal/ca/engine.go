@@ -77,6 +77,7 @@ type Engine struct {
 	now func() time.Time
 
 	mu          sync.RWMutex
+	auditMu     sync.Mutex
 	cfg         *Config
 	unlocked    bool
 	authorities map[string]*loadedAuthority
@@ -324,24 +325,6 @@ func (e *Engine) ListAuditLogs(ctx context.Context, limit, offset int32) ([]sqlc
 		offset = 0
 	}
 	return e.q.ListAuditLogs(ctx, sqlcgen.ListAuditLogsParams{Limit: int64(limit), Offset: int64(offset)})
-}
-
-func (e *Engine) audit(ctx context.Context, actor, action, targetType, targetID, detail string) {
-	if actor == "" {
-		actor = "system"
-	}
-	_ = e.q.InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
-		Actor:      actor,
-		Action:     action,
-		TargetType: targetType,
-		TargetID:   targetID,
-		Detail:     detail,
-		CreatedAt:  e.now().Format(time.RFC3339),
-	})
-}
-
-func (e *Engine) auditLocked(ctx context.Context, actor, action, targetType, targetID, detail string) {
-	e.audit(ctx, actor, action, targetType, targetID, detail)
 }
 
 func (e *Engine) requireUnlockedLocked() error {

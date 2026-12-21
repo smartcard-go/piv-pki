@@ -72,3 +72,18 @@ func (s *Server) ListAuditLogs(ctx context.Context, req *v1.ListAuditLogsRequest
 	}
 	return &v1.ListAuditLogsResponse{Logs: out}, nil
 }
+
+func (s *Server) VerifyAuditChain(ctx context.Context, _ *v1.Empty) (*v1.VerifyAuditChainResponse, error) {
+	rep, err := s.ca.VerifyAuditChain(ctx)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return &v1.VerifyAuditChainResponse{
+		Valid:           rep.Valid,
+		TotalEntries:    rep.TotalEntries,
+		VerifiedEntries: rep.VerifiedEntries,
+		LegacyEntries:   rep.LegacyEntries,
+		BrokenAtId:      rep.BrokenAtID,
+		Message:         rep.Message,
+	}, nil
+}

@@ -18,7 +18,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/api"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
-	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"github.com/smartcard-go/piv-pki/internal/keystore"
 	"github.com/smartcard-go/piv-pki/internal/public"
 	"github.com/smartcard-go/piv-pki/internal/telemetry"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
@@ -108,14 +108,7 @@ func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 		DisplayName:  cfg.oidcDisplayName,
 		OnLogin: func(loginCtx context.Context, subject, role string) {
 			telemetry.RecordAuthEvent(loginCtx, "oidc", "success")
-			_ = engine.Queries().InsertAuditLog(loginCtx, sqlcgen.InsertAuditLogParams{
-				Actor:      subject,
-				Action:     "auth.login_oidc",
-				TargetType: "session",
-				TargetID:   subject,
-				Detail:     fmt.Sprintf("role=%s issuer=%s", role, cfg.oidcIssuer),
-				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-			})
+			engine.Audit(loginCtx, subject, "auth.login_oidc", "session", subject, fmt.Sprintf("role=%s issuer=%s", role, cfg.oidcIssuer))
 		},
 	})
 	if err != nil {
@@ -132,14 +125,7 @@ func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.We
 			if action == "auth.login_webauthn" {
 				telemetry.RecordAuthEvent(ctx, "webauthn", "success")
 			}
-			_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
-				Actor:      actor,
-				Action:     action,
-				TargetType: "webauthn",
-				TargetID:   targetID,
-				Detail:     detail,
-				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-			})
+			engine.Audit(ctx, actor, action, "webauthn", targetID, detail)
 		},
 	})
 }
@@ -147,14 +133,7 @@ func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.We
 func initCLILoginHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.CLILoginHandler {
 	return auth.NewCLILoginHandler(authMgr, func(ctx context.Context, actor, tokenID, tokenName string) {
 		telemetry.RecordAuthEvent(ctx, "cli_login", "success")
-		_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
-			Actor:      actor,
-			Action:     "auth.cli_login",
-			TargetType: "api_token",
-			TargetID:   tokenID,
-			Detail:     tokenName,
-			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-		})
+		engine.Audit(ctx, actor, "auth.cli_login", "api_token", tokenID, tokenName)
 	})
 }
 
@@ -211,6 +190,18 @@ func bootstrapAuthAndUnlock(ctx context.Context, cfg *serverConfig, engine *ca.E
 	}
 
 	passphrase := os.Getenv("PIV_PKI_PASSPHRASE")
+	if passphrase == "" && cfg.tpmPassphraseBlob != "" {
+		blob, err := os.ReadFile(cfg.tpmPassphraseBlob)
+		if err != nil {
+			return fmt.Errorf("read TPM passphrase blob: %w", err)
+		}
+		unsealed, err := keystore.UnsealFromTPM(cfg.tpmDevice, blob)
+		if err != nil {
+			return fmt.Errorf("unseal TPM passphrase: %w", err)
+		}
+		passphrase = strings.TrimRight(string(unsealed), "\r\n")
+		clear(unsealed)
+	}
 	if passphrase == "" && cfg.passphraseFile != "" {
 		if info, statErr := os.Stat(cfg.passphraseFile); statErr == nil && info.Mode().Perm()&0o077 != 0 {
 			log.WarnContext(ctx, "passphrase file is accessible by group or others; restrict with chmod 600", "path", cfg.passphraseFile, "mode", fmt.Sprintf("%04o", info.Mode().Perm()))
@@ -266,13 +257,15 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, trustedProxies *auth.TrustedProxies, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiOpts := api.Options{
 		Reflect:                cfg.reflect,
 		CORSOrigins:            splitCSV(cfg.corsOrigins),
 		RateLimit:              true,
+		TrustedProxies:         trustedProxies,
+		ScriptCSPHashes:        web.ScriptCSPHashes(),
 		HasWebAuthnCredentials: webauthnHandler.HasCredentials,
 	}
 	if oidcHandler != nil {
@@ -282,6 +275,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 	apiSrv := api.New(engine, authMgr, apiOpts)
 	handler := apiSrv.Mount(mux)
 
+	authLimiter := auth.NewIPRateLimiter(6*time.Second, 20)
 	outer := http.NewServeMux()
 	if acmeHandler != nil {
 		outer.Handle("/acme/", acmeHandler)
@@ -290,16 +284,16 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		outer.Handle("/.well-known/est/", estHandler)
 	}
 	if oidcHandler != nil {
-		outer.Handle("/auth/oidc/", oidcHandler)
+		outer.Handle("/auth/oidc/", auth.RateLimitMiddleware(authLimiter, trustedProxies, oidcHandler))
 	}
 	if webauthnHandler != nil {
-		outer.Handle("/auth/webauthn/", webauthnHandler)
+		outer.Handle("/auth/webauthn/", auth.RateLimitMiddleware(authLimiter, trustedProxies, webauthnHandler))
 	}
 	if cliLoginHandler != nil {
-		outer.Handle("/auth/cli/", cliLoginHandler)
+		outer.Handle("/auth/cli/", auth.RateLimitMiddleware(authLimiter, trustedProxies, cliLoginHandler))
 	}
 	outer.Handle("/", handler)
-	handler = otelhttp.NewHandler(outer, "piv-pki-admin")
+	handler = otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, outer), "piv-pki-admin")
 
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)

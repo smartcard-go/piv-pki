@@ -19,11 +19,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zalando/go-keyring"
 )
+
+const keyringService = "piv-pki"
 
 type savedCredentials struct {
 	Server string `json:"server"`
-	Token  string `json:"token"`
+	Token  string `json:"token,omitempty"`
 }
 
 func credentialsPath() (string, error) {
@@ -47,22 +50,41 @@ func loadSavedCredentials() (savedCredentials, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return savedCredentials{}, err
 	}
+	if c.Token == "" && c.Server != "" {
+		if tok, kErr := keyring.Get(keyringService, c.Server); kErr == nil && tok != "" {
+			c.Token = tok
+		}
+	}
 	return c, nil
 }
 
-func saveCredentials(c savedCredentials) error {
+// saveCredentials stores the token in the OS keyring when available and writes
+// only the server URL to credentials.json. On headless systems without an OS
+// keyring, it falls back to writing the token to 0600 credentials.json.
+func saveCredentials(c savedCredentials) (bool, error) {
+	usedKeyring := false
+	fileCreds := c
+	if c.Server != "" && c.Token != "" {
+		if err := keyring.Set(keyringService, c.Server, c.Token); err == nil {
+			usedKeyring = true
+			fileCreds.Token = ""
+		}
+	}
 	p, err := credentialsPath()
 	if err != nil {
-		return err
+		return usedKeyring, err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
+		return usedKeyring, err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := json.MarshalIndent(fileCreds, "", "  ")
 	if err != nil {
-		return err
+		return usedKeyring, err
 	}
-	return os.WriteFile(p, b, 0o600)
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		return usedKeyring, err
+	}
+	return usedKeyring, nil
 }
 
 func (a *App) loginCmd() *cobra.Command {
@@ -87,6 +109,12 @@ func (a *App) logoutCmd() *cobra.Command {
 		Short: "remove locally saved piv-pki CLI credentials",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			if saved, err := loadSavedCredentials(); err == nil && saved.Server != "" {
+				_ = keyring.Delete(keyringService, saved.Server)
+			}
+			if srv := strings.TrimRight(strings.TrimSpace(a.Server), "/"); srv != "" {
+				_ = keyring.Delete(keyringService, srv)
+			}
 			p, err := credentialsPath()
 			if err != nil {
 				return err
@@ -174,11 +202,16 @@ func (a *App) runCLILogin(ctx context.Context, name string, noBrowser bool) erro
 
 	select {
 	case tok := <-tokenCh:
-		if err := saveCredentials(savedCredentials{Server: baseURL, Token: tok}); err != nil {
+		usedKeyring, err := saveCredentials(savedCredentials{Server: baseURL, Token: tok})
+		if err != nil {
 			return fmt.Errorf("save credentials: %w", err)
 		}
-		p, _ := credentialsPath()
-		_, _ = fmt.Fprintf(a.Out, "Authenticated! Saved token for %s to %s\n", baseURL, p)
+		if usedKeyring {
+			_, _ = fmt.Fprintf(a.Out, "Authenticated! Saved token for %s in OS keyring.\n", baseURL)
+		} else {
+			p, _ := credentialsPath()
+			_, _ = fmt.Fprintf(a.Out, "Authenticated! Saved token for %s to %s (OS keyring unavailable)\n", baseURL, p)
+		}
 		return nil
 	case err := <-errCh:
 		return err

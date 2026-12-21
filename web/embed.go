@@ -3,15 +3,40 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 )
 
 //go:embed all:build
 var buildFS embed.FS
+
+var inlineScriptRe = regexp.MustCompile(`(?is)<script(?:\s[^>]*)?>(.*?)</script>`)
+
+// ScriptCSPHashes returns CSP source expressions ('sha256-...') for every
+// inline <script> block in the embedded index.html so the server can enforce
+// script-src without 'unsafe-inline'.
+func ScriptCSPHashes() []string {
+	data, err := fs.ReadFile(buildFS, "build/index.html")
+	if err != nil {
+		return nil
+	}
+	matches := inlineScriptRe.FindAllSubmatch(data, -1)
+	var hashes []string
+	for _, m := range matches {
+		if len(m) < 2 || len(m[1]) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(m[1])
+		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	}
+	return hashes
+}
 
 // Handler returns an http.Handler serving the embedded SvelteKit SPA.
 func Handler() http.Handler {
