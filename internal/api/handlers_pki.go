@@ -2,9 +2,13 @@ package api
 
 import (
 	"context"
+	"time"
+
+	connect "connectrpc.com/connect/v2"
 
 	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/notify"
 	"github.com/smartcard-go/piv-pki/internal/num"
 )
 
@@ -193,6 +197,24 @@ func (s *Server) CreateACMEEABKey(ctx context.Context, req *v1.CreateACMEEABKeyR
 func (s *Server) RevokeACMEEABKey(ctx context.Context, req *v1.IDRequest) (*v1.Empty, error) {
 	if err := s.ca.RevokeACMEEABKey(ctx, req.GetId(), authFromCtx(ctx).subject); err != nil {
 		return nil, toConnectErr(err)
+	}
+	return &v1.Empty{}, nil
+}
+
+func (s *Server) SendTestNotification(ctx context.Context, _ *v1.Empty) (*v1.Empty, error) {
+	if s.opts.Notify == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "no notification channels configured (set --alert-webhook, --alert-slack-webhook, or --alert-slack-token)")
+	}
+	ev := &notify.Event{
+		Source:   "piv-pki",
+		Title:    "piv-pki: Test Notification",
+		Summary:  "Test alert triggered by " + authFromCtx(ctx).subject,
+		Severity: "info",
+		SentAt:   time.Now().UTC(),
+		Count:    1,
+	}
+	if err := s.opts.Notify(ctx, ev); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return &v1.Empty{}, nil
 }

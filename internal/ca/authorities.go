@@ -533,6 +533,16 @@ func (e *Engine) ExportBundle(ctx context.Context, caName, format string) (data 
 		return der, pki.IssuedBundleName(caName), "application/pkcs7-mime", nil
 	case "cer", "der":
 		return target.Raw, caName + ".cer", "application/pkix-cert", nil
+	case "mobileconfig":
+		org := ""
+		if cfg, cErr := e.Config(); cErr == nil && cfg != nil {
+			org = cfg.Organization
+		}
+		mc, err := BuildAppleMobileConfig(caName, org, target, issued...)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return mc, caName + ".mobileconfig", "application/x-apple-aspen-config", nil
 	default:
 		return []byte(encodeCertPEM(target.Raw)), caName + ".pem", "application/x-pem-file", nil
 	}

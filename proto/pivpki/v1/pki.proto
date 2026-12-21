@@ -98,6 +98,7 @@ service PKIService {
   rpc RevokeACMEEABKey(IDRequest) returns (Empty);
   rpc ListACMEAccounts(Empty) returns (ListACMEAccountsResponse);
   rpc ListACMEOrders(Empty) returns (ListACMEOrdersResponse);
+  rpc SendTestNotification(Empty) returns (Empty);
 }
 
 message DashboardResponse {

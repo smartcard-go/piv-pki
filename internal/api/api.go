@@ -21,6 +21,7 @@ import (
 	"github.com/smartcard-go/piv-pki/gen/go/pivpki/v1/pivpkiv1connect"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/notify"
 )
 
 type ctxKey struct{}
@@ -98,14 +99,15 @@ var allServices = []string{
 
 // Options configures optional ConnectRPC server features.
 type Options struct {
-	Reflect                bool                       // enable gRPC server reflection (v1 + v1alpha)
-	CORSOrigins            []string                   // allowed cross-origin browser origins; empty = same-origin only
-	RateLimit              bool                       // enable per-IP rate limiting on auth and enrollment RPCs
-	TrustedProxies         *auth.TrustedProxies       // reverse proxy CIDRs allowed to set X-Forwarded-For / X-Forwarded-Proto
-	ScriptCSPHashes        []string                   // 'sha256-...' hashes of allowed inline bootstrap scripts (no 'unsafe-inline')
-	OIDCEnabled            bool                       // advertise OpenID Connect browser login in AuthService.Status
-	OIDCDisplayName        string                     // button label for OIDC login
-	HasWebAuthnCredentials func(context.Context) bool // reports whether passkey login should be advertised
+	Reflect                bool                                       // enable gRPC server reflection (v1 + v1alpha)
+	CORSOrigins            []string                                   // allowed cross-origin browser origins; empty = same-origin only
+	RateLimit              bool                                       // enable per-IP rate limiting on auth and enrollment RPCs
+	TrustedProxies         *auth.TrustedProxies                       // reverse proxy CIDRs allowed to set X-Forwarded-For / X-Forwarded-Proto
+	ScriptCSPHashes        []string                                   // 'sha256-...' hashes of allowed inline bootstrap scripts (no 'unsafe-inline')
+	OIDCEnabled            bool                                       // advertise OpenID Connect browser login in AuthService.Status
+	OIDCDisplayName        string                                     // button label for OIDC login
+	HasWebAuthnCredentials func(context.Context) bool                 // reports whether passkey login should be advertised
+	Notify                 func(context.Context, *notify.Event) error // durable notification dispatcher (e.g. Temporal NotifyWorkflow)
 }
 
 // Server wraps the CA engine and authenticator and implements all ConnectRPC v2 services.
@@ -114,6 +116,20 @@ type Server struct {
 	auth    auth.Authenticator
 	opts    Options
 	limiter *auth.IPRateLimiter
+}
+
+func (s *Server) notifyEvent(ctx context.Context, severity, title, summary string) {
+	if s.opts.Notify == nil {
+		return
+	}
+	_ = s.opts.Notify(ctx, &notify.Event{
+		Source:   "piv-pki",
+		Title:    title,
+		Summary:  summary,
+		Severity: severity,
+		SentAt:   time.Now().UTC(),
+		Count:    1,
+	})
 }
 
 // New constructs a Server with optional ConnectRPC server configuration.

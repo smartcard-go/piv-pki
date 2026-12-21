@@ -303,6 +303,7 @@ func (s *Server) RecoverKey(ctx context.Context, req *v1.RecoverKeyRequest) (*v1
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
+	s.notifyEvent(ctx, "critical", "piv-pki: Escrowed key recovered", "Slot "+rec.Slot+" (cert serial "+rec.CertSerial+") recovered by "+authFromCtx(ctx).subject)
 	return &v1.RecoverKeyResponse{
 		Slot:               rec.Slot,
 		CertSerial:         rec.CertSerial,

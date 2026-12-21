@@ -6373,7 +6373,8 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\x06Unlock\x12\x18.pivpki.v1.UnlockRequest\x1a\x10.pivpki.v1.Empty\x12C\n" +
 	"\rListAPITokens\x12\x10.pivpki.v1.Empty\x1a .pivpki.v1.ListAPITokensResponse\x12U\n" +
 	"\x0eCreateAPIToken\x12 .pivpki.v1.CreateAPITokenRequest\x1a!.pivpki.v1.CreateAPITokenResponse\x12D\n" +
-	"\x0eRevokeAPIToken\x12 .pivpki.v1.RevokeAPITokenRequest\x1a\x10.pivpki.v1.Empty2\xe4\t\n" +
+	"\x0eRevokeAPIToken\x12 .pivpki.v1.RevokeAPITokenRequest\x1a\x10.pivpki.v1.Empty2\xa0\n" +
+	"\n" +
 	"\n" +
 	"PKIService\x12>\n" +
 	"\fGetDashboard\x12\x10.pivpki.v1.Empty\x1a\x1c.pivpki.v1.DashboardResponse\x123\n" +
@@ -6392,7 +6393,8 @@ const file_pivpki_v1_pki_proto_rawDesc = "" +
 	"\x10CreateACMEEABKey\x12\".pivpki.v1.CreateACMEEABKeyRequest\x1a#.pivpki.v1.CreateACMEEABKeyResponse\x12:\n" +
 	"\x10RevokeACMEEABKey\x12\x14.pivpki.v1.IDRequest\x1a\x10.pivpki.v1.Empty\x12I\n" +
 	"\x10ListACMEAccounts\x12\x10.pivpki.v1.Empty\x1a#.pivpki.v1.ListACMEAccountsResponse\x12E\n" +
-	"\x0eListACMEOrders\x12\x10.pivpki.v1.Empty\x1a!.pivpki.v1.ListACMEOrdersResponse2\xba\x03\n" +
+	"\x0eListACMEOrders\x12\x10.pivpki.v1.Empty\x1a!.pivpki.v1.ListACMEOrdersResponse\x12:\n" +
+	"\x14SendTestNotification\x12\x10.pivpki.v1.Empty\x1a\x10.pivpki.v1.Empty2\xba\x03\n" +
 	"\x11CardholderService\x12G\n" +
 	"\x0fListCardholders\x12\x10.pivpki.v1.Empty\x1a\".pivpki.v1.ListCardholdersResponse\x12<\n" +
 	"\rGetCardholder\x12\x14.pivpki.v1.IDRequest\x1a\x15.pivpki.v1.Cardholder\x12M\n" +
@@ -6604,97 +6606,99 @@ var file_pivpki_v1_pki_proto_depIdxs = []int32{
 	32, // 57: pivpki.v1.PKIService.RevokeACMEEABKey:input_type -> pivpki.v1.IDRequest
 	0,  // 58: pivpki.v1.PKIService.ListACMEAccounts:input_type -> pivpki.v1.Empty
 	0,  // 59: pivpki.v1.PKIService.ListACMEOrders:input_type -> pivpki.v1.Empty
-	0,  // 60: pivpki.v1.CardholderService.ListCardholders:input_type -> pivpki.v1.Empty
-	32, // 61: pivpki.v1.CardholderService.GetCardholder:input_type -> pivpki.v1.IDRequest
-	35, // 62: pivpki.v1.CardholderService.CreateCardholder:input_type -> pivpki.v1.CreateCardholderRequest
-	36, // 63: pivpki.v1.CardholderService.UpdateCardholder:input_type -> pivpki.v1.UpdateCardholderRequest
-	32, // 64: pivpki.v1.CardholderService.DeleteCardholder:input_type -> pivpki.v1.IDRequest
-	37, // 65: pivpki.v1.CardholderService.SetFacialImage:input_type -> pivpki.v1.SetFacialImageRequest
-	39, // 66: pivpki.v1.CardService.ListCards:input_type -> pivpki.v1.ListCardsRequest
-	38, // 67: pivpki.v1.CardService.GetCard:input_type -> pivpki.v1.CardUUIDRequest
-	43, // 68: pivpki.v1.CardService.CreateCard:input_type -> pivpki.v1.CreateCardRequest
-	44, // 69: pivpki.v1.CardService.RevokeCard:input_type -> pivpki.v1.RevokeCardRequest
-	38, // 70: pivpki.v1.CardService.DeleteCard:input_type -> pivpki.v1.CardUUIDRequest
-	46, // 71: pivpki.v1.CardService.CreateEnrollmentToken:input_type -> pivpki.v1.CreateEnrollmentTokenRequest
-	0,  // 72: pivpki.v1.CardService.ListEnrollmentTokens:input_type -> pivpki.v1.Empty
-	32, // 73: pivpki.v1.CardService.RevokeEnrollmentToken:input_type -> pivpki.v1.IDRequest
-	50, // 74: pivpki.v1.CardService.ListEscrowedKeys:input_type -> pivpki.v1.ListEscrowedKeysRequest
-	52, // 75: pivpki.v1.EnrollmentService.GetEnrollment:input_type -> pivpki.v1.EnrollmentTokenRequest
-	55, // 76: pivpki.v1.EnrollmentService.SubmitPublicKeys:input_type -> pivpki.v1.SubmitPublicKeysRequest
-	59, // 77: pivpki.v1.EnrollmentService.CompleteEnrollment:input_type -> pivpki.v1.CompleteEnrollmentRequest
-	61, // 78: pivpki.v1.EnrollmentService.RecoverKey:input_type -> pivpki.v1.RecoverKeyRequest
-	64, // 79: pivpki.v1.CertificateService.ListCertificates:input_type -> pivpki.v1.ListCertificatesRequest
-	63, // 80: pivpki.v1.CertificateService.GetCertificate:input_type -> pivpki.v1.SerialRequest
-	67, // 81: pivpki.v1.CertificateService.RevokeCertificate:input_type -> pivpki.v1.RevokeCertificateRequest
-	68, // 82: pivpki.v1.CertificateService.IssueCSR:input_type -> pivpki.v1.IssueCSRRequest
-	69, // 83: pivpki.v1.AuditService.ListAuditLogs:input_type -> pivpki.v1.ListAuditLogsRequest
-	0,  // 84: pivpki.v1.AuditService.VerifyAuditChain:input_type -> pivpki.v1.Empty
-	0,  // 85: pivpki.v1.SSHService.ListSSHAuthorities:input_type -> pivpki.v1.Empty
-	79, // 86: pivpki.v1.SSHService.InitSSHCA:input_type -> pivpki.v1.InitSSHCARequest
-	80, // 87: pivpki.v1.SSHService.SignSSHKey:input_type -> pivpki.v1.SignSSHKeyRequest
-	82, // 88: pivpki.v1.SSHService.ListSSHCertificates:input_type -> pivpki.v1.ListSSHCertificatesRequest
-	84, // 89: pivpki.v1.SSHService.RevokeSSHCertificate:input_type -> pivpki.v1.RevokeSSHCertificateRequest
-	0,  // 90: pivpki.v1.SelfService.GetMyProfile:input_type -> pivpki.v1.Empty
-	86, // 91: pivpki.v1.SelfService.RequestMyRenewal:input_type -> pivpki.v1.RequestMyRenewalRequest
-	1,  // 92: pivpki.v1.AuthService.Status:output_type -> pivpki.v1.AuthStatusResponse
-	0,  // 93: pivpki.v1.AuthService.Setup:output_type -> pivpki.v1.Empty
-	4,  // 94: pivpki.v1.AuthService.Login:output_type -> pivpki.v1.LoginResponse
-	0,  // 95: pivpki.v1.AuthService.Logout:output_type -> pivpki.v1.Empty
-	0,  // 96: pivpki.v1.AuthService.Unlock:output_type -> pivpki.v1.Empty
-	7,  // 97: pivpki.v1.AuthService.ListAPITokens:output_type -> pivpki.v1.ListAPITokensResponse
-	9,  // 98: pivpki.v1.AuthService.CreateAPIToken:output_type -> pivpki.v1.CreateAPITokenResponse
-	0,  // 99: pivpki.v1.AuthService.RevokeAPIToken:output_type -> pivpki.v1.Empty
-	11, // 100: pivpki.v1.PKIService.GetDashboard:output_type -> pivpki.v1.DashboardResponse
-	12, // 101: pivpki.v1.PKIService.GetConfig:output_type -> pivpki.v1.PKIConfig
-	14, // 102: pivpki.v1.PKIService.InitPKI:output_type -> pivpki.v1.InitPKIResponse
-	16, // 103: pivpki.v1.PKIService.ListAuthorities:output_type -> pivpki.v1.ListAuthoritiesResponse
-	15, // 104: pivpki.v1.PKIService.CreateIssuingCA:output_type -> pivpki.v1.Authority
-	15, // 105: pivpki.v1.PKIService.RotateOCSPResponder:output_type -> pivpki.v1.Authority
-	0,  // 106: pivpki.v1.PKIService.RegenerateCRLs:output_type -> pivpki.v1.Empty
-	20, // 107: pivpki.v1.PKIService.ListCRLs:output_type -> pivpki.v1.ListCRLsResponse
-	22, // 108: pivpki.v1.PKIService.SignOfflineCSR:output_type -> pivpki.v1.SignOfflineCSRResponse
-	24, // 109: pivpki.v1.PKIService.ImportIssuingCert:output_type -> pivpki.v1.ImportIssuingCertResponse
-	12, // 110: pivpki.v1.PKIService.SetAttestationRoots:output_type -> pivpki.v1.PKIConfig
-	31, // 111: pivpki.v1.PKIService.ExportBundle:output_type -> pivpki.v1.ExportBundleResponse
-	27, // 112: pivpki.v1.PKIService.ListACMEEABKeys:output_type -> pivpki.v1.ListACMEEABKeysResponse
-	29, // 113: pivpki.v1.PKIService.CreateACMEEABKey:output_type -> pivpki.v1.CreateACMEEABKeyResponse
-	0,  // 114: pivpki.v1.PKIService.RevokeACMEEABKey:output_type -> pivpki.v1.Empty
-	74, // 115: pivpki.v1.PKIService.ListACMEAccounts:output_type -> pivpki.v1.ListACMEAccountsResponse
-	76, // 116: pivpki.v1.PKIService.ListACMEOrders:output_type -> pivpki.v1.ListACMEOrdersResponse
-	34, // 117: pivpki.v1.CardholderService.ListCardholders:output_type -> pivpki.v1.ListCardholdersResponse
-	33, // 118: pivpki.v1.CardholderService.GetCardholder:output_type -> pivpki.v1.Cardholder
-	33, // 119: pivpki.v1.CardholderService.CreateCardholder:output_type -> pivpki.v1.Cardholder
-	33, // 120: pivpki.v1.CardholderService.UpdateCardholder:output_type -> pivpki.v1.Cardholder
-	0,  // 121: pivpki.v1.CardholderService.DeleteCardholder:output_type -> pivpki.v1.Empty
-	0,  // 122: pivpki.v1.CardholderService.SetFacialImage:output_type -> pivpki.v1.Empty
-	42, // 123: pivpki.v1.CardService.ListCards:output_type -> pivpki.v1.ListCardsResponse
-	41, // 124: pivpki.v1.CardService.GetCard:output_type -> pivpki.v1.CardDetail
-	40, // 125: pivpki.v1.CardService.CreateCard:output_type -> pivpki.v1.Card
-	0,  // 126: pivpki.v1.CardService.RevokeCard:output_type -> pivpki.v1.Empty
-	0,  // 127: pivpki.v1.CardService.DeleteCard:output_type -> pivpki.v1.Empty
-	47, // 128: pivpki.v1.CardService.CreateEnrollmentToken:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
-	48, // 129: pivpki.v1.CardService.ListEnrollmentTokens:output_type -> pivpki.v1.ListEnrollmentTokensResponse
-	0,  // 130: pivpki.v1.CardService.RevokeEnrollmentToken:output_type -> pivpki.v1.Empty
-	51, // 131: pivpki.v1.CardService.ListEscrowedKeys:output_type -> pivpki.v1.ListEscrowedKeysResponse
-	53, // 132: pivpki.v1.EnrollmentService.GetEnrollment:output_type -> pivpki.v1.EnrollmentPlan
-	57, // 133: pivpki.v1.EnrollmentService.SubmitPublicKeys:output_type -> pivpki.v1.IssuedArtifacts
-	60, // 134: pivpki.v1.EnrollmentService.CompleteEnrollment:output_type -> pivpki.v1.CompleteEnrollmentResponse
-	62, // 135: pivpki.v1.EnrollmentService.RecoverKey:output_type -> pivpki.v1.RecoverKeyResponse
-	66, // 136: pivpki.v1.CertificateService.ListCertificates:output_type -> pivpki.v1.ListCertificatesResponse
-	65, // 137: pivpki.v1.CertificateService.GetCertificate:output_type -> pivpki.v1.Certificate
-	65, // 138: pivpki.v1.CertificateService.RevokeCertificate:output_type -> pivpki.v1.Certificate
-	65, // 139: pivpki.v1.CertificateService.IssueCSR:output_type -> pivpki.v1.Certificate
-	71, // 140: pivpki.v1.AuditService.ListAuditLogs:output_type -> pivpki.v1.ListAuditLogsResponse
-	72, // 141: pivpki.v1.AuditService.VerifyAuditChain:output_type -> pivpki.v1.VerifyAuditChainResponse
-	78, // 142: pivpki.v1.SSHService.ListSSHAuthorities:output_type -> pivpki.v1.ListSSHAuthoritiesResponse
-	77, // 143: pivpki.v1.SSHService.InitSSHCA:output_type -> pivpki.v1.SSHAuthority
-	81, // 144: pivpki.v1.SSHService.SignSSHKey:output_type -> pivpki.v1.SSHCertificate
-	83, // 145: pivpki.v1.SSHService.ListSSHCertificates:output_type -> pivpki.v1.ListSSHCertificatesResponse
-	81, // 146: pivpki.v1.SSHService.RevokeSSHCertificate:output_type -> pivpki.v1.SSHCertificate
-	85, // 147: pivpki.v1.SelfService.GetMyProfile:output_type -> pivpki.v1.SelfProfileResponse
-	47, // 148: pivpki.v1.SelfService.RequestMyRenewal:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
-	92, // [92:149] is the sub-list for method output_type
-	35, // [35:92] is the sub-list for method input_type
+	0,  // 60: pivpki.v1.PKIService.SendTestNotification:input_type -> pivpki.v1.Empty
+	0,  // 61: pivpki.v1.CardholderService.ListCardholders:input_type -> pivpki.v1.Empty
+	32, // 62: pivpki.v1.CardholderService.GetCardholder:input_type -> pivpki.v1.IDRequest
+	35, // 63: pivpki.v1.CardholderService.CreateCardholder:input_type -> pivpki.v1.CreateCardholderRequest
+	36, // 64: pivpki.v1.CardholderService.UpdateCardholder:input_type -> pivpki.v1.UpdateCardholderRequest
+	32, // 65: pivpki.v1.CardholderService.DeleteCardholder:input_type -> pivpki.v1.IDRequest
+	37, // 66: pivpki.v1.CardholderService.SetFacialImage:input_type -> pivpki.v1.SetFacialImageRequest
+	39, // 67: pivpki.v1.CardService.ListCards:input_type -> pivpki.v1.ListCardsRequest
+	38, // 68: pivpki.v1.CardService.GetCard:input_type -> pivpki.v1.CardUUIDRequest
+	43, // 69: pivpki.v1.CardService.CreateCard:input_type -> pivpki.v1.CreateCardRequest
+	44, // 70: pivpki.v1.CardService.RevokeCard:input_type -> pivpki.v1.RevokeCardRequest
+	38, // 71: pivpki.v1.CardService.DeleteCard:input_type -> pivpki.v1.CardUUIDRequest
+	46, // 72: pivpki.v1.CardService.CreateEnrollmentToken:input_type -> pivpki.v1.CreateEnrollmentTokenRequest
+	0,  // 73: pivpki.v1.CardService.ListEnrollmentTokens:input_type -> pivpki.v1.Empty
+	32, // 74: pivpki.v1.CardService.RevokeEnrollmentToken:input_type -> pivpki.v1.IDRequest
+	50, // 75: pivpki.v1.CardService.ListEscrowedKeys:input_type -> pivpki.v1.ListEscrowedKeysRequest
+	52, // 76: pivpki.v1.EnrollmentService.GetEnrollment:input_type -> pivpki.v1.EnrollmentTokenRequest
+	55, // 77: pivpki.v1.EnrollmentService.SubmitPublicKeys:input_type -> pivpki.v1.SubmitPublicKeysRequest
+	59, // 78: pivpki.v1.EnrollmentService.CompleteEnrollment:input_type -> pivpki.v1.CompleteEnrollmentRequest
+	61, // 79: pivpki.v1.EnrollmentService.RecoverKey:input_type -> pivpki.v1.RecoverKeyRequest
+	64, // 80: pivpki.v1.CertificateService.ListCertificates:input_type -> pivpki.v1.ListCertificatesRequest
+	63, // 81: pivpki.v1.CertificateService.GetCertificate:input_type -> pivpki.v1.SerialRequest
+	67, // 82: pivpki.v1.CertificateService.RevokeCertificate:input_type -> pivpki.v1.RevokeCertificateRequest
+	68, // 83: pivpki.v1.CertificateService.IssueCSR:input_type -> pivpki.v1.IssueCSRRequest
+	69, // 84: pivpki.v1.AuditService.ListAuditLogs:input_type -> pivpki.v1.ListAuditLogsRequest
+	0,  // 85: pivpki.v1.AuditService.VerifyAuditChain:input_type -> pivpki.v1.Empty
+	0,  // 86: pivpki.v1.SSHService.ListSSHAuthorities:input_type -> pivpki.v1.Empty
+	79, // 87: pivpki.v1.SSHService.InitSSHCA:input_type -> pivpki.v1.InitSSHCARequest
+	80, // 88: pivpki.v1.SSHService.SignSSHKey:input_type -> pivpki.v1.SignSSHKeyRequest
+	82, // 89: pivpki.v1.SSHService.ListSSHCertificates:input_type -> pivpki.v1.ListSSHCertificatesRequest
+	84, // 90: pivpki.v1.SSHService.RevokeSSHCertificate:input_type -> pivpki.v1.RevokeSSHCertificateRequest
+	0,  // 91: pivpki.v1.SelfService.GetMyProfile:input_type -> pivpki.v1.Empty
+	86, // 92: pivpki.v1.SelfService.RequestMyRenewal:input_type -> pivpki.v1.RequestMyRenewalRequest
+	1,  // 93: pivpki.v1.AuthService.Status:output_type -> pivpki.v1.AuthStatusResponse
+	0,  // 94: pivpki.v1.AuthService.Setup:output_type -> pivpki.v1.Empty
+	4,  // 95: pivpki.v1.AuthService.Login:output_type -> pivpki.v1.LoginResponse
+	0,  // 96: pivpki.v1.AuthService.Logout:output_type -> pivpki.v1.Empty
+	0,  // 97: pivpki.v1.AuthService.Unlock:output_type -> pivpki.v1.Empty
+	7,  // 98: pivpki.v1.AuthService.ListAPITokens:output_type -> pivpki.v1.ListAPITokensResponse
+	9,  // 99: pivpki.v1.AuthService.CreateAPIToken:output_type -> pivpki.v1.CreateAPITokenResponse
+	0,  // 100: pivpki.v1.AuthService.RevokeAPIToken:output_type -> pivpki.v1.Empty
+	11, // 101: pivpki.v1.PKIService.GetDashboard:output_type -> pivpki.v1.DashboardResponse
+	12, // 102: pivpki.v1.PKIService.GetConfig:output_type -> pivpki.v1.PKIConfig
+	14, // 103: pivpki.v1.PKIService.InitPKI:output_type -> pivpki.v1.InitPKIResponse
+	16, // 104: pivpki.v1.PKIService.ListAuthorities:output_type -> pivpki.v1.ListAuthoritiesResponse
+	15, // 105: pivpki.v1.PKIService.CreateIssuingCA:output_type -> pivpki.v1.Authority
+	15, // 106: pivpki.v1.PKIService.RotateOCSPResponder:output_type -> pivpki.v1.Authority
+	0,  // 107: pivpki.v1.PKIService.RegenerateCRLs:output_type -> pivpki.v1.Empty
+	20, // 108: pivpki.v1.PKIService.ListCRLs:output_type -> pivpki.v1.ListCRLsResponse
+	22, // 109: pivpki.v1.PKIService.SignOfflineCSR:output_type -> pivpki.v1.SignOfflineCSRResponse
+	24, // 110: pivpki.v1.PKIService.ImportIssuingCert:output_type -> pivpki.v1.ImportIssuingCertResponse
+	12, // 111: pivpki.v1.PKIService.SetAttestationRoots:output_type -> pivpki.v1.PKIConfig
+	31, // 112: pivpki.v1.PKIService.ExportBundle:output_type -> pivpki.v1.ExportBundleResponse
+	27, // 113: pivpki.v1.PKIService.ListACMEEABKeys:output_type -> pivpki.v1.ListACMEEABKeysResponse
+	29, // 114: pivpki.v1.PKIService.CreateACMEEABKey:output_type -> pivpki.v1.CreateACMEEABKeyResponse
+	0,  // 115: pivpki.v1.PKIService.RevokeACMEEABKey:output_type -> pivpki.v1.Empty
+	74, // 116: pivpki.v1.PKIService.ListACMEAccounts:output_type -> pivpki.v1.ListACMEAccountsResponse
+	76, // 117: pivpki.v1.PKIService.ListACMEOrders:output_type -> pivpki.v1.ListACMEOrdersResponse
+	0,  // 118: pivpki.v1.PKIService.SendTestNotification:output_type -> pivpki.v1.Empty
+	34, // 119: pivpki.v1.CardholderService.ListCardholders:output_type -> pivpki.v1.ListCardholdersResponse
+	33, // 120: pivpki.v1.CardholderService.GetCardholder:output_type -> pivpki.v1.Cardholder
+	33, // 121: pivpki.v1.CardholderService.CreateCardholder:output_type -> pivpki.v1.Cardholder
+	33, // 122: pivpki.v1.CardholderService.UpdateCardholder:output_type -> pivpki.v1.Cardholder
+	0,  // 123: pivpki.v1.CardholderService.DeleteCardholder:output_type -> pivpki.v1.Empty
+	0,  // 124: pivpki.v1.CardholderService.SetFacialImage:output_type -> pivpki.v1.Empty
+	42, // 125: pivpki.v1.CardService.ListCards:output_type -> pivpki.v1.ListCardsResponse
+	41, // 126: pivpki.v1.CardService.GetCard:output_type -> pivpki.v1.CardDetail
+	40, // 127: pivpki.v1.CardService.CreateCard:output_type -> pivpki.v1.Card
+	0,  // 128: pivpki.v1.CardService.RevokeCard:output_type -> pivpki.v1.Empty
+	0,  // 129: pivpki.v1.CardService.DeleteCard:output_type -> pivpki.v1.Empty
+	47, // 130: pivpki.v1.CardService.CreateEnrollmentToken:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
+	48, // 131: pivpki.v1.CardService.ListEnrollmentTokens:output_type -> pivpki.v1.ListEnrollmentTokensResponse
+	0,  // 132: pivpki.v1.CardService.RevokeEnrollmentToken:output_type -> pivpki.v1.Empty
+	51, // 133: pivpki.v1.CardService.ListEscrowedKeys:output_type -> pivpki.v1.ListEscrowedKeysResponse
+	53, // 134: pivpki.v1.EnrollmentService.GetEnrollment:output_type -> pivpki.v1.EnrollmentPlan
+	57, // 135: pivpki.v1.EnrollmentService.SubmitPublicKeys:output_type -> pivpki.v1.IssuedArtifacts
+	60, // 136: pivpki.v1.EnrollmentService.CompleteEnrollment:output_type -> pivpki.v1.CompleteEnrollmentResponse
+	62, // 137: pivpki.v1.EnrollmentService.RecoverKey:output_type -> pivpki.v1.RecoverKeyResponse
+	66, // 138: pivpki.v1.CertificateService.ListCertificates:output_type -> pivpki.v1.ListCertificatesResponse
+	65, // 139: pivpki.v1.CertificateService.GetCertificate:output_type -> pivpki.v1.Certificate
+	65, // 140: pivpki.v1.CertificateService.RevokeCertificate:output_type -> pivpki.v1.Certificate
+	65, // 141: pivpki.v1.CertificateService.IssueCSR:output_type -> pivpki.v1.Certificate
+	71, // 142: pivpki.v1.AuditService.ListAuditLogs:output_type -> pivpki.v1.ListAuditLogsResponse
+	72, // 143: pivpki.v1.AuditService.VerifyAuditChain:output_type -> pivpki.v1.VerifyAuditChainResponse
+	78, // 144: pivpki.v1.SSHService.ListSSHAuthorities:output_type -> pivpki.v1.ListSSHAuthoritiesResponse
+	77, // 145: pivpki.v1.SSHService.InitSSHCA:output_type -> pivpki.v1.SSHAuthority
+	81, // 146: pivpki.v1.SSHService.SignSSHKey:output_type -> pivpki.v1.SSHCertificate
+	83, // 147: pivpki.v1.SSHService.ListSSHCertificates:output_type -> pivpki.v1.ListSSHCertificatesResponse
+	81, // 148: pivpki.v1.SSHService.RevokeSSHCertificate:output_type -> pivpki.v1.SSHCertificate
+	85, // 149: pivpki.v1.SelfService.GetMyProfile:output_type -> pivpki.v1.SelfProfileResponse
+	47, // 150: pivpki.v1.SelfService.RequestMyRenewal:output_type -> pivpki.v1.CreateEnrollmentTokenResponse
+	93, // [93:151] is the sub-list for method output_type
+	35, // [35:93] is the sub-list for method input_type
 	35, // [35:35] is the sub-list for extension type_name
 	35, // [35:35] is the sub-list for extension extendee
 	0,  // [0:35] is the sub-list for field type_name

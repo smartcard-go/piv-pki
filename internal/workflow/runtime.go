@@ -45,10 +45,11 @@ type Config struct {
 
 // Runtime owns the optional embedded Temporal server, SDK client, and worker.
 type Runtime struct {
-	embedded *EmbeddedServer
-	client   client.Client
-	worker   worker.Worker
-	address  string
+	embedded    *EmbeddedServer
+	client      client.Client
+	worker      worker.Worker
+	address     string
+	hasNotifier bool
 }
 
 // Address returns the Temporal frontend gRPC address in use.
@@ -157,11 +158,25 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 		}
 	}
 	if cfg.Notifier != nil || cfg.AlertWebhook != "" {
+		rt.hasNotifier = true
 		if err := ensureSchedule(ctx, c, AlertScheduleID, "piv-pki-alert-run", AlertExpiringWorkflow, 12*time.Hour); err != nil {
 			log.WarnContext(ctx, "failed to ensure Temporal alert schedule", "err", err)
 		}
 	}
 	return rt, nil
+}
+
+// Notify starts a durable Temporal NotifyWorkflow to deliver ev with retries.
+func (r *Runtime) Notify(ctx context.Context, ev *notify.Event) error {
+	if r == nil || !r.hasNotifier || r.client == nil {
+		return ErrNoNotifier
+	}
+	opts := client.StartWorkflowOptions{
+		ID:        fmt.Sprintf("piv-pki-notify-%d", time.Now().UnixNano()),
+		TaskQueue: TaskQueue,
+	}
+	_, err := r.client.ExecuteWorkflow(ctx, opts, NotifyWorkflow, ev)
+	return err
 }
 
 // Stop gracefully stops the worker, client, and optional embedded server.

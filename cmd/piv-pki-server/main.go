@@ -23,6 +23,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
 	"github.com/smartcard-go/piv-pki/internal/est"
+	"github.com/smartcard-go/piv-pki/internal/scep"
 )
 
 var version = "dev"
@@ -136,6 +137,13 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	if cfg.estEnabled {
 		estHandler = est.NewHandler(engine, authMgr, est.Options{ValidityDays: cfg.estValidityDays})
 	}
+	var scepHandler http.Handler
+	if cfg.scepEnabled {
+		scepHandler = scep.NewHandler(engine, scep.Options{
+			ChallengePassword: cfg.scepChallenge,
+			ValidityDays:      cfg.scepValidityDays,
+		})
+	}
 	var oidcHandler *auth.OIDCHandler
 	if strings.TrimSpace(cfg.oidcIssuer) != "" {
 		var oidcHTTPClient *http.Client
@@ -149,7 +157,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		}
 		authMgr.SetBearerVerifier(oidcHandler.VerifyBearerToken)
 	}
-	webauthnHandler := initWebAuthnHandler(engine, authMgr)
+	webauthnHandler := initWebAuthnHandler(engine, authMgr, runner.Notify)
 	cliLoginHandler := initCLILoginHandler(engine, authMgr)
 
 	trustedProxies, err := auth.ParseTrustedProxies(splitCSV(cfg.trustedProxies))
@@ -157,13 +165,13 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		return err
 	}
 
-	adminSrv := buildAdminServer(cfg, engine, authMgr, trustedProxies, acmeHandler, estHandler, oidcHandler, webauthnHandler, cliLoginHandler)
+	adminSrv := buildAdminServer(cfg, engine, authMgr, trustedProxies, runner.Notify, acmeHandler, estHandler, scepHandler, oidcHandler, webauthnHandler, cliLoginHandler)
 	errCh := make(chan error, 3)
 	if cfg.listenAddr != "" {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
 	}
 	tsHTTP := serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
-	pubSrv := servePublicHTTP(ctx, cfg, engine, log, errCh)
+	pubSrv := servePublicHTTP(ctx, cfg, engine, scepHandler, log, errCh)
 
 	select {
 	case <-ctx.Done():

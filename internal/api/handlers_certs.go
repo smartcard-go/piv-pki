@@ -50,6 +50,7 @@ func (s *Server) RevokeCertificate(ctx context.Context, req *v1.RevokeCertificat
 	if err != nil {
 		return nil, toConnectErr(err)
 	}
+	s.notifyEvent(ctx, "warning", "piv-pki: Certificate revoked", "Serial "+r.Serial+" ("+r.Subject+") revoked by "+authFromCtx(ctx).subject)
 	return toProtoCert(&r), nil
 }
 

@@ -176,3 +176,24 @@ func (a *App) cardCmd() *cobra.Command {
 	})
 	return c
 }
+
+func (a *App) notifyCmd() *cobra.Command {
+	c := &cobra.Command{Use: "notify", Short: "test server notification channels (webhook / Slack)"}
+	c.AddCommand(&cobra.Command{
+		Use:   "test",
+		Short: "dispatch a test alert through the server's configured notifiers",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cc, err := a.rpcClient(true)
+			if err != nil {
+				return err
+			}
+			if _, err := pivpkiv1connect.NewPKIServiceClient(cc).SendTestNotification(cmd.Context(), &v1.Empty{}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Dispatched test notification.")
+			return nil
+		},
+	})
+	return c
+}

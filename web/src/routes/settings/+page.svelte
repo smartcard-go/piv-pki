@@ -99,15 +99,43 @@
 			error = errMsg(e);
 		}
 	}
+
+	let testingNotify = $state(false);
+	async function sendTestNotification() {
+		testingNotify = true;
+		error = '';
+		try {
+			await pkiApi.sendTestNotification({});
+			toast.success('Test notification dispatched via configured channels.');
+		} catch (e) {
+			error = errMsg(e);
+		} finally {
+			testingNotify = false;
+		}
+	}
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6">
 	<div>
 		<h1 class="text-2xl font-semibold text-white">Settings &amp; API Tokens</h1>
-		<p class="text-sm text-slate-400">Manage Passkeys, Bearer tokens for <code class="rounded bg-slate-900 px-1">piv-pki login</code>, ACME EAB credentials, and active PKI configuration.</p>
+		<p class="text-sm text-slate-400">Manage Passkeys, Bearer tokens for <code class="rounded bg-slate-900 px-1">piv-pki login</code>, ACME EAB credentials, notifications, and active PKI configuration.</p>
 	</div>
 
 	{#if error}<div class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm text-rose-200">{error}</div>{/if}
+
+	<section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+		<div>
+			<h2 class="text-sm font-semibold text-white">Notifications (Webhook &amp; Slack)</h2>
+			<p class="text-xs text-slate-400">Expiry alerts, audit-chain failures, CA unlocks, revocations, key recoveries, and new passkeys are dispatched durably via Temporal.</p>
+		</div>
+		<button
+			onclick={sendTestNotification}
+			disabled={testingNotify}
+			class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-medium text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+		>
+			{testingNotify ? 'Sending…' : 'Send Test Notification'}
+		</button>
+	</section>
 
 	<PasskeysSection {passkeys} onChange={load} />
 

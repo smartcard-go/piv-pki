@@ -120,7 +120,7 @@ func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	return h, nil
 }
 
-func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.WebAuthnHandler {
+func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator, notifyFn func(context.Context, *notify.Event) error) *auth.WebAuthnHandler {
 	return auth.NewWebAuthnHandler(engine.Queries(), authMgr, auth.WebAuthnConfig{
 		RPDisplayName: "piv-pki",
 		OnAudit: func(ctx context.Context, actor, action, targetID, detail string) {
@@ -128,6 +128,16 @@ func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.We
 				telemetry.RecordAuthEvent(ctx, "webauthn", "success")
 			}
 			engine.Audit(ctx, actor, action, "webauthn", targetID, detail)
+			if action == "auth.register_webauthn" && notifyFn != nil {
+				_ = notifyFn(ctx, &notify.Event{
+					Source:   "piv-pki",
+					Title:    "piv-pki: New admin passkey registered",
+					Summary:  fmt.Sprintf("Passkey %q registered by %s", detail, actor),
+					Severity: "warning",
+					SentAt:   time.Now().UTC(),
+					Count:    1,
+				})
+			}
 		},
 	})
 }
@@ -162,19 +172,24 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	return srv
 }
 
-func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, log *slog.Logger, errCh chan<- error) *http.Server {
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
 	if cfg.publicAddr == "" {
 		return nil
 	}
+	pubMux := http.NewServeMux()
+	if scepHandler != nil {
+		pubMux.Handle("/scep", scepHandler)
+	}
+	pubMux.Handle("/", public.NewHandler(engine))
 	srv := &http.Server{
 		Addr:              cfg.publicAddr,
-		Handler:           otelhttp.NewHandler(public.NewHandler(engine), "piv-pki-public"),
+		Handler:           otelhttp.NewHandler(pubMux, "piv-pki-public"),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
 	go func() {
-		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
+		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr, "scep", cfg.scepEnabled)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("public server: %w", err)
 		}
@@ -267,12 +282,12 @@ func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
 }
 
 func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, log *slog.Logger) (workflow.Runner, error) {
-	if strings.EqualFold(cfg.temporalMode, "off") {
-		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, log), nil
-	}
 	notifier, err := buildNotifier(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if strings.EqualFold(cfg.temporalMode, "off") {
+		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, notifier, log), nil
 	}
 	return workflow.Start(ctx, &workflow.Config{
 		Mode:             cfg.temporalMode,
@@ -293,7 +308,7 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 	}, engine, log)
 }
 
-func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, trustedProxies *auth.TrustedProxies, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, trustedProxies *auth.TrustedProxies, notifyFn func(context.Context, *notify.Event) error, acmeHandler, estHandler, scepHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", web.Handler())
 	apiOpts := api.Options{
@@ -303,6 +318,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		TrustedProxies:         trustedProxies,
 		ScriptCSPHashes:        web.ScriptCSPHashes(),
 		HasWebAuthnCredentials: webauthnHandler.HasCredentials,
+		Notify:                 notifyFn,
 	}
 	if oidcHandler != nil {
 		apiOpts.OIDCEnabled = true
@@ -318,6 +334,9 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 	}
 	if estHandler != nil {
 		outer.Handle("/.well-known/est/", estHandler)
+	}
+	if scepHandler != nil {
+		outer.Handle("/scep", scepHandler)
 	}
 	if oidcHandler != nil {
 		outer.Handle("/auth/oidc/", auth.RateLimitMiddleware(authLimiter, trustedProxies, oidcHandler))

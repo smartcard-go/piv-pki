@@ -19,6 +19,7 @@ type Software struct {
 	passphrase *memguard.Enclave
 	signers    map[string]crypto.Signer
 	unlocked   bool
+	tpmDevice  string
 }
 
 // NewSoftware constructs a locked Software keystore.
@@ -26,6 +27,14 @@ func NewSoftware() *Software {
 	return &Software{
 		signers: make(map[string]crypto.Signer),
 	}
+}
+
+// SetTPMDevice configures the TPM 2.0 device path used when loading
+// hardware-backed TPMKeyBlob authority keys.
+func (s *Software) SetTPMDevice(devicePath string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tpmDevice = devicePath
 }
 
 // Init seals passphrase and marks the keystore unlocked (for fresh InitPKI).
@@ -40,17 +49,30 @@ func (s *Software) Init(passphrase []byte) error {
 	return nil
 }
 
-// Unlock decrypts all online authority records into memory using passphrase.
+// Unlock decrypts all online authority records into memory using passphrase,
+// and loads any hardware-backed TPM 2.0 signing key blobs.
 func (s *Software) Unlock(passphrase []byte, records []Record) error {
 	if len(passphrase) == 0 {
 		return errors.New("keystore: empty passphrase")
 	}
+	s.mu.RLock()
+	tpmDev := s.tpmDevice
+	s.mu.RUnlock()
+
 	loaded := make(map[string]crypto.Signer, len(records))
 	for _, r := range records {
 		if r.IsOffline || len(bytes.TrimSpace(r.Wrapped)) == 0 {
 			continue
 		}
-		signer, err := pkcs8.Decrypt(r.Wrapped, passphrase)
+		var (
+			signer crypto.Signer
+			err    error
+		)
+		if IsTPMKeyBlob(r.Wrapped) {
+			signer, err = LoadTPMKey(tpmDev, r.Wrapped)
+		} else {
+			signer, err = pkcs8.Decrypt(r.Wrapped, passphrase)
+		}
 		if err != nil {
 			return fmt.Errorf("keystore: unlock %s: %w", r.Name, err)
 		}

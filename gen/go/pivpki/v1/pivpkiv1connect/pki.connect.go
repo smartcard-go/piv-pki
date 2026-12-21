@@ -96,6 +96,9 @@ const (
 	PKIServiceListACMEAccountsProcedure = "/pivpki.v1.PKIService/ListACMEAccounts"
 	// PKIServiceListACMEOrdersProcedure is the procedure name of the PKIService's ListACMEOrders RPC.
 	PKIServiceListACMEOrdersProcedure = "/pivpki.v1.PKIService/ListACMEOrders"
+	// PKIServiceSendTestNotificationProcedure is the procedure name of the PKIService's
+	// SendTestNotification RPC.
+	PKIServiceSendTestNotificationProcedure = "/pivpki.v1.PKIService/SendTestNotification"
 	// CardholderServiceListCardholdersProcedure is the procedure name of the CardholderService's
 	// ListCardholders RPC.
 	CardholderServiceListCardholdersProcedure = "/pivpki.v1.CardholderService/ListCardholders"
@@ -610,6 +613,13 @@ var (
 			Procedure:  PKIServiceListACMEOrdersProcedure,
 		}
 	})
+	pKIServiceSendTestNotificationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("PKIService").Methods().ByName("SendTestNotification"),
+			Procedure:  PKIServiceSendTestNotificationProcedure,
+		}
+	})
 )
 
 // PKIServiceClient is a client for the pivpki.v1.PKIService service.
@@ -631,6 +641,7 @@ type PKIServiceClient interface {
 	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
 	ListACMEAccounts(context.Context, *v1.Empty) (*v1.ListACMEAccountsResponse, error)
 	ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error)
+	SendTestNotification(context.Context, *v1.Empty) (*v1.Empty, error)
 }
 
 // NewPKIServiceClient constructs a client for the pivpki.v1.PKIService service. Multiple service
@@ -658,6 +669,7 @@ type PKIServiceHandler interface {
 	RevokeACMEEABKey(context.Context, *v1.IDRequest) (*v1.Empty, error)
 	ListACMEAccounts(context.Context, *v1.Empty) (*v1.ListACMEAccountsResponse, error)
 	ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error)
+	SendTestNotification(context.Context, *v1.Empty) (*v1.Empty, error)
 }
 
 // RegisterPKIServiceHandler registers svc as the pivpki.v1.PKIService implementation on server.
@@ -681,6 +693,7 @@ func RegisterPKIServiceHandler(server *connect.Server, svc PKIServiceHandler) {
 		connect.Method{Spec: pKIServiceRevokeACMEEABKeySpec(), Handler: adapter.revokeACMEEABKey},
 		connect.Method{Spec: pKIServiceListACMEAccountsSpec(), Handler: adapter.listACMEAccounts},
 		connect.Method{Spec: pKIServiceListACMEOrdersSpec(), Handler: adapter.listACMEOrders},
+		connect.Method{Spec: pKIServiceSendTestNotificationSpec(), Handler: adapter.sendTestNotification},
 	)
 }
 
@@ -753,6 +766,10 @@ func (UnimplementedPKIServiceHandler) ListACMEAccounts(context.Context, *v1.Empt
 
 func (UnimplementedPKIServiceHandler) ListACMEOrders(context.Context, *v1.Empty) (*v1.ListACMEOrdersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.ListACMEOrders is not implemented")
+}
+
+func (UnimplementedPKIServiceHandler) SendTestNotification(context.Context, *v1.Empty) (*v1.Empty, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.PKIService.SendTestNotification is not implemented")
 }
 
 type pKIServiceClient struct {
@@ -890,6 +907,14 @@ func (c *pKIServiceClient) ListACMEAccounts(ctx context.Context, req *v1.Empty) 
 func (c *pKIServiceClient) ListACMEOrders(ctx context.Context, req *v1.Empty) (*v1.ListACMEOrdersResponse, error) {
 	var res v1.ListACMEOrdersResponse
 	if err := c.client.CallUnary(ctx, pKIServiceListACMEOrdersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *pKIServiceClient) SendTestNotification(ctx context.Context, req *v1.Empty) (*v1.Empty, error) {
+	var res v1.Empty
+	if err := c.client.CallUnary(ctx, pKIServiceSendTestNotificationSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1095,6 +1120,18 @@ func (h pKIServiceHandler) listACMEOrders(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.ListACMEOrders(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h pKIServiceHandler) sendTestNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.Empty
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendTestNotification(ctx, &req)
 	if err != nil {
 		return err
 	}

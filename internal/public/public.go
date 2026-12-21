@@ -149,6 +149,8 @@ func parseBundlePath(p string) (name, format string, ok bool) {
 		return strings.TrimSuffix(p, ".cer"), "cer", true
 	case strings.HasSuffix(p, ".pem"):
 		return strings.TrimSuffix(p, ".pem"), "pem", true
+	case strings.HasSuffix(p, ".mobileconfig"):
+		return strings.TrimSuffix(p, ".mobileconfig"), "mobileconfig", true
 	default:
 		return "", "", false
 	}

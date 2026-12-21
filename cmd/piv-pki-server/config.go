@@ -49,6 +49,9 @@ type serverConfig struct {
 	acmeValidityDays   int
 	estEnabled         bool
 	estValidityDays    int
+	scepEnabled        bool
+	scepChallenge      string
+	scepValidityDays   int
 	backupDir          string
 	backupInterval     time.Duration
 	backupKeep         int
@@ -86,6 +89,7 @@ var forbiddenSecretKeys = slices.Concat(
 		"alert-webhook-secret", "alert_webhook_secret",
 		"alert-slack-webhook", "alert_slack_webhook",
 		"alert-slack-token", "alert_slack_token",
+		"scep-challenge", "scep_challenge",
 	},
 )
 
@@ -125,6 +129,9 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.IntVar(&c.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
 	pf.BoolVar(&c.estEnabled, "est", false, "Enable RFC 7030 EST server at /.well-known/est/")
 	pf.IntVar(&c.estValidityDays, "est-validity-days", 90, "Validity period in days for EST-issued certificates")
+	pf.BoolVar(&c.scepEnabled, "scep", false, "Enable RFC 8894 SCEP server at /scep")
+	pf.StringVar(&c.scepChallenge, "scep-challenge", "", "Shared challengePassword required for SCEP PKIOperation enrollment (or PIV_PKI_SCEP_CHALLENGE)")
+	pf.IntVar(&c.scepValidityDays, "scep-validity-days", 90, "Validity period in days for SCEP-issued certificates")
 	pf.StringVar(&c.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
 	pf.DurationVar(&c.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
 	pf.IntVar(&c.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
@@ -193,6 +200,7 @@ func (c *serverConfig) configCmd() *cobra.Command {
 				s.Row("ACME validity days", strconv.Itoa(c.acmeValidityDays))
 			}
 			s.Row("EST enabled", strconv.FormatBool(c.estEnabled))
+			s.Row("SCEP enabled", strconv.FormatBool(c.scepEnabled))
 			s.Row("Backup dir", cmpOr(c.backupDir, "(disabled)"))
 			s.Row("Alert webhook", cmpOr(c.alertWebhook, "(disabled)"))
 			s.Row("Alert Slack webhook", strconv.FormatBool(c.alertSlackWebhook != ""))
@@ -284,6 +292,11 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.acmeValidityDays = v.GetInt("acme-validity-days")
 	c.estEnabled = v.GetBool("est")
 	c.estValidityDays = v.GetInt("est-validity-days")
+	c.scepEnabled = v.GetBool("scep")
+	if c.scepChallenge == "" {
+		c.scepChallenge = os.Getenv("PIV_PKI_SCEP_CHALLENGE")
+	}
+	c.scepValidityDays = v.GetInt("scep-validity-days")
 	c.backupDir = v.GetString("backup-dir")
 	c.backupInterval = v.GetDuration("backup-interval")
 	c.backupKeep = v.GetInt("backup-keep")

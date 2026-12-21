@@ -229,6 +229,9 @@
 							{#if a.certPem}
 								<button onclick={() => download(a.name, 'pem')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">PEM</button>
 								<button onclick={() => download(a.name, 'p7c')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">P7C</button>
+								{#if a.role === 'root' || a.role === 'issuing'}
+									<button onclick={() => download(a.name, 'mobileconfig')} class="rounded border border-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800" title="Apple macOS/iOS Configuration Profile">Apple Profile</button>
+								{/if}
 								{#if a.role === 'issuing'}
 									<button onclick={() => rotateOCSP(a.name)} disabled={busy} class="rounded border border-sky-700 px-2 py-1 text-xs text-sky-300 hover:bg-sky-900/40">Rotate OCSP</button>
 								{/if}

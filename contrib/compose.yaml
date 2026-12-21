@@ -1,0 +1,59 @@
+# Example Docker Compose stack pairing piv-pki-server with tailscale/tsidp.
+#
+# Quick start:
+#   1. Create ./secrets/ts_authkey.txt (Tailscale auth key or OAuth client secret)
+#      and ./secrets/oidc_client_secret.txt (from tsidp admin UI after first boot).
+#   2. Replace <your-tailnet> and <tsidp-client-id> below.
+#   3. Run: docker compose -f contrib/compose.yaml up -d
+
+services:
+  tsidp:
+    image: ghcr.io/tailscale/tsidp:latest
+    container_name: tsidp
+    restart: unless-stopped
+    environment:
+      - TAILSCALE_USE_WIP_CODE=1
+      - TS_STATE_DIR=/data
+      - TS_HOSTNAME=idp
+      - TS_AUTHKEY_FILE=/run/secrets/ts_authkey
+    volumes:
+      - tsidp-data:/data
+    secrets:
+      - ts_authkey
+
+  piv-pki:
+    image: ghcr.io/smartcard-go/piv-pki:latest
+    container_name: piv-pki-server
+    restart: unless-stopped
+    depends_on:
+      - tsidp
+    ports:
+      # Plain-HTTP public PKI distribution endpoint (CRL / AIA / OCSP / mobileconfig / SCEP)
+      - "8080:8080"
+    environment:
+      - TS_AUTHKEY=${PIV_PKI_TS_AUTHKEY:-}
+      - PIV_PKI_OIDC_CLIENT_SECRET=${PIV_PKI_OIDC_CLIENT_SECRET:-}
+      - PIV_PKI_ALERT_SLACK_WEBHOOK=${PIV_PKI_ALERT_SLACK_WEBHOOK:-}
+    command:
+      - --db=/data/piv-pki.db
+      - --listen=
+      - --public-listen=:8080
+      - --tsnet-hostname=piv-pki
+      - --tsnet-state-dir=/data/tsnet
+      - --backup-dir=/data/backups
+      - --acme
+      - --est
+      - --oidc-issuer=https://idp.<your-tailnet>.ts.net
+      - --oidc-client-id=<tsidp-client-id>
+      - --oidc-admin-groups=piv-pki-admins
+      - --oidc-display-name=Tailscale (tsidp)
+    volumes:
+      - piv-pki-data:/data
+
+volumes:
+  tsidp-data:
+  piv-pki-data:
+
+secrets:
+  ts_authkey:
+    file: ./secrets/ts_authkey.txt

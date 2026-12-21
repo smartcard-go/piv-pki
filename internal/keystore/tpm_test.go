@@ -36,3 +36,18 @@ func TestTPMUnsealValidation(t *testing.T) {
 		t.Fatal("expected error for malformed public blob")
 	}
 }
+
+func TestTPMKeyBlobValidation(t *testing.T) {
+	if IsTPMKeyBlob([]byte("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
+		t.Fatal("PEM should not be detected as TPM key blob")
+	}
+	if !IsTPMKeyBlob([]byte(`{"type":"tpm2-ecdsa-key","version":1}`)) {
+		t.Fatal("expected TPM key blob detection")
+	}
+	if _, err := LoadTPMKey("", []byte(`{"type":"wrong","version":1}`)); err == nil {
+		t.Fatal("expected error for wrong TPM key blob type")
+	}
+	if _, _, err := GenerateTPMKeyTransport(nil, "", nil); err == nil {
+		t.Fatal("expected error for nil transport")
+	}
+}

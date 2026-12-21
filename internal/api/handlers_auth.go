@@ -84,6 +84,7 @@ func (s *Server) Unlock(ctx context.Context, req *v1.UnlockRequest) (*v1.Empty, 
 	if err := s.ca.Unlock(ctx, req.GetPassphrase()); err != nil {
 		return nil, toConnectErr(err)
 	}
+	s.notifyEvent(ctx, "warning", "piv-pki: CA unlocked", "CA signing keys unlocked by "+authFromCtx(ctx).subject)
 	return &v1.Empty{}, nil
 }
 
