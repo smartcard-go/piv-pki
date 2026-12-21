@@ -1,0 +1,344 @@
+package main
+
+import (
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	clikitcfg "github.com/smartcard-go/clikit/config"
+	"github.com/smartcard-go/clikit/sheet"
+	"github.com/spf13/cobra"
+)
+
+type serverConfig struct {
+	configFile        string
+	configUsed        string
+	dbPath            string
+	listenAddr        string
+	publicAddr        string
+	otelEndpoint      string
+	otelInsecure      bool
+	tlsCert           string
+	tlsKey            string
+	passphraseFile    string
+	adminPassword     string
+	mtlsHeader        string
+	mtlsAllow         string
+	oidcIssuer        string
+	oidcClientID      string
+	oidcClientSecret  string
+	oidcRedirectURL   string
+	oidcAllowEmails   string
+	oidcAllowGroups   string
+	oidcAdminGroups   string
+	oidcGroupsClaim   string
+	oidcSelfService   bool
+	oidcDisplayName   string
+	corsOrigins       string
+	reflect           bool
+	acmeEnabled       bool
+	acmeBaseURL       string
+	acmeRequireEAB    bool
+	acmeDomains       string
+	acmeValidityDays  int
+	estEnabled        bool
+	estValidityDays   int
+	backupDir         string
+	backupInterval    time.Duration
+	backupKeep        int
+	alertWebhook      string
+	alertWindow       time.Duration
+	tsnetHostname     string
+	tsnetStateDir     string
+	tsnetAuthKey      string
+	tsnetEphemeral    bool
+	tsnetTLS          bool
+	tsnetFunnel       bool
+	maintainInterval  time.Duration
+	logFormat         string
+	temporalMode      string
+	temporalAddress   string
+	temporalNamespace string
+	temporalDB        string
+	temporalPort      int
+	temporalTLSCert   string
+	temporalTLSKey    string
+	temporalTLSCA     string
+}
+
+var forbiddenSecretKeys = slices.Concat(
+	clikitcfg.DefaultForbiddenSecretKeys,
+	[]string{
+		"passphrase",
+		"admin-password", "admin_password",
+		"tsnet-authkey", "tsnet_authkey",
+		"oidc-client-secret", "oidc_client_secret",
+	},
+)
+
+func (c *serverConfig) registerFlags(cmd *cobra.Command) {
+	pf := cmd.PersistentFlags()
+	pf.StringVar(&c.configFile, "config", "", "YAML, TOML, or JSON config file (env PIV_PKI_SERVER_CONFIG)")
+	pf.StringVar(&c.dbPath, "db", "./piv-pki.db", "SQLite database path")
+	pf.StringVar(&c.listenAddr, "listen", "127.0.0.1:8443", "Admin API and web UI listen address")
+	pf.StringVar(&c.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
+	pf.StringVar(&c.otelEndpoint, "otel-endpoint", "", "OpenTelemetry OTLP gRPC endpoint (e.g. 127.0.0.1:4317; or set OTEL_EXPORTER_OTLP_ENDPOINT)")
+	pf.BoolVar(&c.otelInsecure, "otel-insecure", false, "Use plaintext gRPC for OpenTelemetry OTLP exporter")
+	pf.StringVar(&c.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
+	pf.StringVar(&c.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
+	pf.StringVar(&c.passphraseFile, "passphrase-file", "", "File containing CA key passphrase for unattended unlock")
+	pf.StringVar(&c.adminPassword, "admin-password", "", "Initial admin password (applied only when unconfigured)")
+	pf.StringVar(&c.mtlsHeader, "mtls-header", "", "Reverse-proxy header holding client cert SHA-256 hex")
+	pf.StringVar(&c.mtlsAllow, "mtls-allow", "", "Comma-separated allowed admin client cert SHA-256 fingerprints")
+	pf.StringVar(&c.oidcIssuer, "oidc-issuer", "", "OpenID Connect issuer URL (empty = disabled; e.g. https://auth.example.com)")
+	pf.StringVar(&c.oidcClientID, "oidc-client-id", "", "OpenID Connect client ID")
+	pf.StringVar(&c.oidcClientSecret, "oidc-client-secret", "", "OpenID Connect client secret (or set PIV_PKI_OIDC_CLIENT_SECRET env var)")
+	pf.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", "", "OpenID Connect callback URL (defaults to <scheme>://<host>/auth/oidc/callback)")
+	pf.StringVar(&c.oidcAllowEmails, "oidc-allow-emails", "", "Comma-separated allowed OIDC admin emails or subject IDs")
+	pf.StringVar(&c.oidcAllowGroups, "oidc-allow-groups", "", "Comma-separated allowed OIDC groups")
+	pf.StringVar(&c.oidcAdminGroups, "oidc-admin-groups", "", "Comma-separated OIDC groups granted administrator role (others get cardholder role if --oidc-self-service)")
+	pf.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", "groups", "OIDC ID token claim name containing user groups")
+	pf.BoolVar(&c.oidcSelfService, "oidc-self-service", false, "Allow non-admin OIDC users to sign in with the cardholder self-service role")
+	pf.StringVar(&c.oidcDisplayName, "oidc-display-name", "Single Sign-On (OIDC)", "Label shown on the OIDC sign-in button")
+	pf.StringVar(&c.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
+	pf.BoolVar(&c.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
+	pf.BoolVar(&c.acmeEnabled, "acme", false, "Enable embedded RFC 8555 ACME server at /acme/directory")
+	pf.StringVar(&c.acmeBaseURL, "acme-base-url", "", "Public ACME base URL (e.g. https://ca.home.arpa:8443/acme; defaults to listen address)")
+	pf.BoolVar(&c.acmeRequireEAB, "acme-require-eab", true, "Require External Account Binding (EAB) for new ACME accounts")
+	pf.StringVar(&c.acmeDomains, "acme-domains", "", "Comma-separated allowed ACME domain suffixes (e.g. home.arpa,internal; empty = any)")
+	pf.IntVar(&c.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
+	pf.BoolVar(&c.estEnabled, "est", false, "Enable RFC 7030 EST server at /.well-known/est/")
+	pf.IntVar(&c.estValidityDays, "est-validity-days", 90, "Validity period in days for EST-issued certificates")
+	pf.StringVar(&c.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
+	pf.DurationVar(&c.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
+	pf.IntVar(&c.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
+	pf.StringVar(&c.alertWebhook, "alert-webhook", "", "Webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord/Slack)")
+	pf.DurationVar(&c.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
+	pf.StringVar(&c.tsnetHostname, "tsnet-hostname", "", "Tailscale tsnet node hostname (empty = disabled; serves Admin API over Tailscale)")
+	pf.StringVar(&c.tsnetStateDir, "tsnet-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
+	pf.StringVar(&c.tsnetAuthKey, "tsnet-authkey", "", "Tailscale auth key (or set TS_AUTHKEY env var)")
+	pf.BoolVar(&c.tsnetEphemeral, "tsnet-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
+	pf.BoolVar(&c.tsnetTLS, "tsnet-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
+	pf.BoolVar(&c.tsnetFunnel, "tsnet-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
+	pf.DurationVar(&c.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
+	pf.StringVar(&c.logFormat, "log-format", "text", "Log format: text or json")
+	pf.StringVar(&c.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
+	pf.StringVar(&c.temporalAddress, "temporal-address", "", "External Temporal frontend address (e.g. 127.0.0.1:7233)")
+	pf.StringVar(&c.temporalNamespace, "temporal-namespace", "default", "Temporal namespace")
+	pf.StringVar(&c.temporalDB, "temporal-db", "", "SQLite DB path for embedded Temporal (default: <db>-temporal.db)")
+	pf.IntVar(&c.temporalPort, "temporal-port", 0, "Frontend gRPC port for embedded Temporal (0 = random loopback port)")
+	pf.StringVar(&c.temporalTLSCert, "temporal-tls-cert", "", "Client TLS cert PEM for external Temporal")
+	pf.StringVar(&c.temporalTLSKey, "temporal-tls-key", "", "Client TLS key PEM for external Temporal")
+	pf.StringVar(&c.temporalTLSCA, "temporal-tls-ca", "", "Root CA PEM for external Temporal")
+}
+
+func (c *serverConfig) configCmd() *cobra.Command {
+	cfgCmd := &cobra.Command{Use: "config", Short: "inspect resolved server configuration"}
+	cfgCmd.AddCommand(&cobra.Command{
+		Use:   "show",
+		Short: "show resolved non-secret settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s := sheet.New(cmd.OutOrStdout())
+			s.Row("Config file", cmpOr(c.configUsed, "(none)"))
+			s.Row("DB", c.dbPath)
+			s.Row("Listen", cmpOr(c.listenAddr, "(disabled)"))
+			s.Row("Public listen", cmpOr(c.publicAddr, "(disabled)"))
+			s.Row("OTel OTLP endpoint", cmpOr(c.otelEndpoint, "(disabled)"))
+			s.Row("TLS enabled", strconv.FormatBool(c.tlsCert != "" && c.tlsKey != ""))
+			s.Row("OIDC issuer", cmpOr(c.oidcIssuer, "(disabled)"))
+			if c.oidcIssuer != "" {
+				s.Row("OIDC client ID", c.oidcClientID)
+				s.Row("OIDC redirect URL", cmpOr(c.oidcRedirectURL, "(auto)"))
+				s.Row("OIDC allow emails", cmpOr(c.oidcAllowEmails, "(any)"))
+				s.Row("OIDC allow groups", cmpOr(c.oidcAllowGroups, "(any)"))
+				s.Row("OIDC admin groups", cmpOr(c.oidcAdminGroups, "(none)"))
+				s.Row("OIDC self-service", strconv.FormatBool(c.oidcSelfService))
+				s.Row("OIDC display name", c.oidcDisplayName)
+			}
+			s.Row("Tailscale tsnet", cmpOr(c.tsnetHostname, "(disabled)"))
+			if c.tsnetHostname != "" {
+				s.Row("Tailscale state dir", c.resolvedTSNetDir())
+				s.Row("Tailscale HTTPS", strconv.FormatBool(c.tsnetTLS || c.tsnetFunnel))
+			}
+			s.Row("CORS origins", cmpOr(c.corsOrigins, "(same-origin only)"))
+			s.Row("Reflection", strconv.FormatBool(c.reflect))
+			s.Row("ACME enabled", strconv.FormatBool(c.acmeEnabled))
+			if c.acmeEnabled {
+				s.Row("ACME base URL", c.resolvedACMEBaseURL(""))
+				s.Row("ACME require EAB", strconv.FormatBool(c.acmeRequireEAB))
+				s.Row("ACME domains", cmpOr(c.acmeDomains, "(any)"))
+				s.Row("ACME validity days", strconv.Itoa(c.acmeValidityDays))
+			}
+			s.Row("EST enabled", strconv.FormatBool(c.estEnabled))
+			s.Row("Backup dir", cmpOr(c.backupDir, "(disabled)"))
+			s.Row("Alert webhook", cmpOr(c.alertWebhook, "(disabled)"))
+			s.Row("Temporal mode", c.temporalMode)
+			switch c.temporalMode {
+			case "external":
+				s.Row("Temporal address", c.temporalAddress)
+			case "embedded":
+				s.Row("Temporal DB", c.resolvedTemporalDB())
+				s.Row("Temporal port", strconv.Itoa(c.temporalPort))
+			}
+			s.Row("Temporal namespace", c.temporalNamespace)
+			s.Row("Maintain interval", c.maintainInterval.String())
+			s.Row("Log format", c.logFormat)
+			return s.Flush()
+		},
+	})
+	return cfgCmd
+}
+
+func (c *serverConfig) load(cmd *cobra.Command) error {
+	file := c.configFile
+	if file == "" && !cmd.Flags().Changed("config") {
+		file = os.Getenv("PIV_PKI_SERVER_CONFIG")
+	}
+	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
+		AppName:    "piv-pki-server",
+		EnvPrefix:  "PIV_PKI",
+		ConfigFile: file,
+		Defaults: map[string]any{
+			"db":                 "./piv-pki.db",
+			"listen":             "127.0.0.1:8443",
+			"public-listen":      ":8080",
+			"oidc-groups-claim":  "groups",
+			"oidc-display-name":  "Single Sign-On (OIDC)",
+			"acme-require-eab":   true,
+			"acme-validity-days": 90,
+			"est-validity-days":  90,
+			"backup-interval":    24 * time.Hour,
+			"backup-keep":        7,
+			"alert-window":       14 * 24 * time.Hour,
+			"tsnet-tls":          true,
+			"maintain-interval":  time.Hour,
+			"log-format":         "text",
+			"temporal-mode":      "embedded",
+			"temporal-namespace": "default",
+		},
+		ForbiddenKeys: forbiddenSecretKeys,
+	})
+	if err != nil {
+		return err
+	}
+	c.configUsed = used
+	c.dbPath = v.GetString("db")
+	c.listenAddr = v.GetString("listen")
+	c.publicAddr = v.GetString("public-listen")
+	c.otelEndpoint = v.GetString("otel-endpoint")
+	c.otelInsecure = v.GetBool("otel-insecure")
+	c.tlsCert = v.GetString("tls-cert")
+	c.tlsKey = v.GetString("tls-key")
+	c.passphraseFile = v.GetString("passphrase-file")
+	if c.adminPassword == "" {
+		c.adminPassword = os.Getenv("PIV_PKI_ADMIN_PASSWORD")
+	}
+	c.mtlsHeader = v.GetString("mtls-header")
+	c.mtlsAllow = v.GetString("mtls-allow")
+	c.oidcIssuer = v.GetString("oidc-issuer")
+	c.oidcClientID = v.GetString("oidc-client-id")
+	if c.oidcClientSecret == "" {
+		c.oidcClientSecret = os.Getenv("PIV_PKI_OIDC_CLIENT_SECRET")
+	}
+	c.oidcRedirectURL = v.GetString("oidc-redirect-url")
+	c.oidcAllowEmails = v.GetString("oidc-allow-emails")
+	c.oidcAllowGroups = v.GetString("oidc-allow-groups")
+	c.oidcAdminGroups = v.GetString("oidc-admin-groups")
+	c.oidcGroupsClaim = v.GetString("oidc-groups-claim")
+	c.oidcSelfService = v.GetBool("oidc-self-service")
+	c.oidcDisplayName = v.GetString("oidc-display-name")
+	c.corsOrigins = v.GetString("cors-origins")
+	c.reflect = v.GetBool("reflect")
+	c.acmeEnabled = v.GetBool("acme")
+	c.acmeBaseURL = v.GetString("acme-base-url")
+	c.acmeRequireEAB = v.GetBool("acme-require-eab")
+	c.acmeDomains = v.GetString("acme-domains")
+	c.acmeValidityDays = v.GetInt("acme-validity-days")
+	c.estEnabled = v.GetBool("est")
+	c.estValidityDays = v.GetInt("est-validity-days")
+	c.backupDir = v.GetString("backup-dir")
+	c.backupInterval = v.GetDuration("backup-interval")
+	c.backupKeep = v.GetInt("backup-keep")
+	c.alertWebhook = v.GetString("alert-webhook")
+	c.alertWindow = v.GetDuration("alert-window")
+	c.tsnetHostname = v.GetString("tsnet-hostname")
+	c.tsnetStateDir = v.GetString("tsnet-state-dir")
+	c.tsnetEphemeral = v.GetBool("tsnet-ephemeral")
+	c.tsnetTLS = v.GetBool("tsnet-tls")
+	c.tsnetFunnel = v.GetBool("tsnet-funnel")
+	c.maintainInterval = v.GetDuration("maintain-interval")
+	c.logFormat = v.GetString("log-format")
+	c.temporalMode = v.GetString("temporal-mode")
+	c.temporalAddress = v.GetString("temporal-address")
+	c.temporalNamespace = v.GetString("temporal-namespace")
+	c.temporalDB = v.GetString("temporal-db")
+	c.temporalPort = v.GetInt("temporal-port")
+	c.temporalTLSCert = v.GetString("temporal-tls-cert")
+	c.temporalTLSKey = v.GetString("temporal-tls-key")
+	c.temporalTLSCA = v.GetString("temporal-tls-ca")
+	return nil
+}
+
+func (c *serverConfig) resolvedTemporalDB() string {
+	if c.temporalDB != "" {
+		return c.temporalDB
+	}
+	if c.dbPath == ":memory:" {
+		return ":memory:"
+	}
+	return strings.TrimSuffix(c.dbPath, ".db") + "-temporal.db"
+}
+
+func (c *serverConfig) resolvedACMEBaseURL(tsFQDN string) string {
+	if strings.TrimSpace(c.acmeBaseURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(c.acmeBaseURL), "/")
+	}
+	if tsFQDN != "" {
+		scheme := "https"
+		if !c.tsnetTLS && !c.tsnetFunnel {
+			scheme = "http"
+		}
+		return scheme + "://" + tsFQDN + "/acme"
+	}
+	scheme := "http"
+	if c.tlsCert != "" && c.tlsKey != "" {
+		scheme = "https"
+	}
+	return scheme + "://" + c.listenAddr + "/acme"
+}
+
+func splitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

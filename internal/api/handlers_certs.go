@@ -1,0 +1,74 @@
+package api
+
+import (
+	"context"
+	"strings"
+
+	v1 "github.com/smartcard-go/piv-pki/gen/go/pivpki/v1" //nolint:revive // package name is pivpkiv1
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+)
+
+// ---------------------------------------------------------------------------
+// CertificateService & AuditService
+// ---------------------------------------------------------------------------
+
+func (s *Server) ListCertificates(ctx context.Context, req *v1.ListCertificatesRequest) (*v1.ListCertificatesResponse, error) {
+	var rows []sqlcgen.Certificate
+	var err error
+	if req.GetCardUuid() != "" {
+		rows, err = s.ca.Queries().ListCertificatesByCard(ctx, req.GetCardUuid())
+	} else {
+		rows, err = s.ca.Queries().ListCertificates(ctx)
+	}
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	out := make([]*v1.Certificate, 0, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		if req.GetKind() != "" && r.Kind != req.GetKind() {
+			continue
+		}
+		if !req.GetIncludeRevoked() && r.RevokedAt.Valid {
+			continue
+		}
+		out = append(out, toProtoCert(r))
+	}
+	return &v1.ListCertificatesResponse{Certificates: out}, nil
+}
+
+func (s *Server) GetCertificate(ctx context.Context, req *v1.SerialRequest) (*v1.Certificate, error) {
+	r, err := s.ca.Queries().GetCertificate(ctx, strings.ToUpper(strings.TrimSpace(req.GetSerial())))
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return toProtoCert(&r), nil
+}
+
+func (s *Server) RevokeCertificate(ctx context.Context, req *v1.RevokeCertificateRequest) (*v1.Certificate, error) {
+	r, err := s.ca.RevokeCertificate(ctx, req.GetSerial(), req.GetReason(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return toProtoCert(&r), nil
+}
+
+func (s *Server) IssueCSR(ctx context.Context, req *v1.IssueCSRRequest) (*v1.Certificate, error) {
+	r, err := s.ca.IssueCSR(ctx, req.GetCsrPem(), req.GetKind(), req.GetValidityDays(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return toProtoCert(&r), nil
+}
+
+func (s *Server) ListAuditLogs(ctx context.Context, req *v1.ListAuditLogsRequest) (*v1.ListAuditLogsResponse, error) {
+	rows, err := s.ca.ListAuditLogs(ctx, req.GetLimit(), req.GetOffset())
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	out := make([]*v1.AuditLog, 0, len(rows))
+	for i := range rows {
+		out = append(out, toProtoAudit(&rows[i]))
+	}
+	return &v1.ListAuditLogsResponse{Logs: out}, nil
+}

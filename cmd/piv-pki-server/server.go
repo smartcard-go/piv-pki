@@ -1,0 +1,335 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/smartcard-go/piv-pki/internal/acme"
+	"github.com/smartcard-go/piv-pki/internal/api"
+	"github.com/smartcard-go/piv-pki/internal/auth"
+	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
+	"github.com/smartcard-go/piv-pki/internal/public"
+	"github.com/smartcard-go/piv-pki/internal/telemetry"
+	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
+	"github.com/smartcard-go/piv-pki/internal/workflow"
+	"github.com/smartcard-go/piv-pki/web"
+)
+
+func shutdownServers(ctx context.Context, hasAdmin bool, adminSrv, tsHTTP, pubSrv *http.Server) {
+	if hasAdmin && adminSrv != nil {
+		_ = adminSrv.Shutdown(ctx)
+	}
+	for _, s := range []*http.Server{tsHTTP, pubSrv} {
+		if s != nil {
+			_ = s.Shutdown(ctx)
+		}
+	}
+}
+
+func initTelemetry(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*telemetry.Provider, error) {
+	p, err := telemetry.Init(ctx, telemetry.Config{
+		ServiceName:    "piv-pki-server",
+		ServiceVersion: version,
+		OTLPEndpoint:   cfg.otelEndpoint,
+		OTLPInsecure:   cfg.otelInsecure,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init telemetry: %w", err)
+	}
+	if ep := cmpOr(cfg.otelEndpoint, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")); ep != "" {
+		log.InfoContext(ctx, "OpenTelemetry OTLP exporter initialized", "otlp_endpoint", ep)
+	}
+	return p, nil
+}
+
+func registerPKIStateMetrics(engine *ca.Engine) (interface{ Unregister() error }, error) {
+	return telemetry.RegisterPKIStateMetrics(func(ctx context.Context) (telemetry.PKIStateSnapshot, error) {
+		d, err := engine.GetDashboard(ctx)
+		if err != nil {
+			return telemetry.PKIStateSnapshot{}, err
+		}
+		return telemetry.PKIStateSnapshot{
+			Unlocked:     d.Unlocked,
+			Authorities:  d.Counts.AuthoritiesCount,
+			Cardholders:  d.Counts.CardholdersCount,
+			Cards:        d.Counts.CardsCount,
+			ActiveCards:  d.Counts.ActiveCardsCount,
+			Certificates: d.Counts.CertificatesCount,
+			RevokedCerts: d.Counts.RevokedCount,
+			ExpiringSoon: d.Counts.ExpiringSoonCount,
+			EscrowedKeys: d.Counts.EscrowedKeysCount,
+		}, nil
+	})
+}
+
+func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, tsFQDN string, log *slog.Logger) (http.Handler, error) {
+	baseURL := cfg.resolvedACMEBaseURL(tsFQDN)
+	acmeSrv, err := acme.New(ctx, engine, sqldb, acme.Options{
+		BaseURL:              baseURL,
+		AllowInsecureBaseURL: strings.HasPrefix(baseURL, "http://"),
+		RequireEAB:           cfg.acmeRequireEAB,
+		AllowedDomains:       splitCSV(cfg.acmeDomains),
+		ValidityDays:         cfg.acmeValidityDays,
+		Logger:               log.With("component", "acme"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init ACME server: %w", err)
+	}
+	go func() {
+		if err := acmeSrv.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.ErrorContext(ctx, "ACME worker exited", "err", err)
+		}
+	}()
+	return acmeSrv, nil
+}
+
+func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) (*auth.OIDCHandler, error) {
+	h, err := auth.NewOIDCHandler(ctx, authMgr, &auth.OIDCConfig{
+		IssuerURL:    cfg.oidcIssuer,
+		ClientID:     cfg.oidcClientID,
+		ClientSecret: cfg.oidcClientSecret,
+		RedirectURL:  cfg.oidcRedirectURL,
+		AllowEmails:  splitCSV(cfg.oidcAllowEmails),
+		AllowGroups:  splitCSV(cfg.oidcAllowGroups),
+		AdminGroups:  splitCSV(cfg.oidcAdminGroups),
+		GroupsClaim:  cfg.oidcGroupsClaim,
+		SelfService:  cfg.oidcSelfService,
+		DisplayName:  cfg.oidcDisplayName,
+		OnLogin: func(loginCtx context.Context, subject, role string) {
+			telemetry.RecordAuthEvent(loginCtx, "oidc", "success")
+			_ = engine.Queries().InsertAuditLog(loginCtx, sqlcgen.InsertAuditLogParams{
+				Actor:      subject,
+				Action:     "auth.login_oidc",
+				TargetType: "session",
+				TargetID:   subject,
+				Detail:     fmt.Sprintf("role=%s issuer=%s", role, cfg.oidcIssuer),
+				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+			})
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init OIDC: %w", err)
+	}
+	log.InfoContext(ctx, "OpenID Connect login enabled", "issuer", cfg.oidcIssuer, "display_name", h.DisplayName(), "self_service", cfg.oidcSelfService)
+	return h, nil
+}
+
+func initWebAuthnHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.WebAuthnHandler {
+	return auth.NewWebAuthnHandler(engine.Queries(), authMgr, auth.WebAuthnConfig{
+		RPDisplayName: "piv-pki",
+		OnAudit: func(ctx context.Context, actor, action, targetID, detail string) {
+			if action == "auth.login_webauthn" {
+				telemetry.RecordAuthEvent(ctx, "webauthn", "success")
+			}
+			_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+				Actor:      actor,
+				Action:     action,
+				TargetType: "webauthn",
+				TargetID:   targetID,
+				Detail:     detail,
+				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+			})
+		},
+	})
+}
+
+func initCLILoginHandler(engine *ca.Engine, authMgr auth.Authenticator) *auth.CLILoginHandler {
+	return auth.NewCLILoginHandler(authMgr, func(ctx context.Context, actor, tokenID, tokenName string) {
+		telemetry.RecordAuthEvent(ctx, "cli_login", "success")
+		_ = engine.Queries().InsertAuditLog(ctx, sqlcgen.InsertAuditLogParams{
+			Actor:      actor,
+			Action:     "auth.cli_login",
+			TargetType: "api_token",
+			TargetID:   tokenID,
+			Detail:     tokenName,
+			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+}
+
+func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, cfg *serverConfig, log *slog.Logger, errCh chan<- error) *http.Server {
+	if tsInst == nil {
+		return nil
+	}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	go func() {
+		scheme := "https"
+		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
+			scheme = "http"
+		}
+		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(tsInst.fqdn, cfg.tsnetHostname), "funnel", cfg.tsnetFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
+		if err := srv.Serve(tsInst.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("tsnet server: %w", err)
+		}
+	}()
+	return srv
+}
+
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, log *slog.Logger, errCh chan<- error) *http.Server {
+	if cfg.publicAddr == "" {
+		return nil
+	}
+	srv := &http.Server{
+		Addr:              cfg.publicAddr,
+		Handler:           otelhttp.NewHandler(public.NewHandler(engine), "piv-pki-public"),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	go func() {
+		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("public server: %w", err)
+		}
+	}()
+	return srv
+}
+
+func bootstrapAuthAndUnlock(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) error {
+	if cfg.adminPassword != "" {
+		if err := authMgr.SetPasswordIfUnconfigured(ctx, cfg.adminPassword); err == nil {
+			log.InfoContext(ctx, "configured initial admin password")
+		} else if !errors.Is(err, auth.ErrAlreadyConfigured) {
+			return fmt.Errorf("set initial admin password: %w", err)
+		}
+	}
+
+	passphrase := os.Getenv("PIV_PKI_PASSPHRASE")
+	if passphrase == "" && cfg.passphraseFile != "" {
+		if info, statErr := os.Stat(cfg.passphraseFile); statErr == nil && info.Mode().Perm()&0o077 != 0 {
+			log.WarnContext(ctx, "passphrase file is accessible by group or others; restrict with chmod 600", "path", cfg.passphraseFile, "mode", fmt.Sprintf("%04o", info.Mode().Perm()))
+		}
+		b, err := os.ReadFile(cfg.passphraseFile)
+		if err != nil {
+			return fmt.Errorf("read passphrase file: %w", err)
+		}
+		passphrase = strings.TrimRight(string(b), "\r\n")
+		clear(b)
+	}
+	if passphrase != "" && engine.IsInitialized() {
+		if err := engine.Unlock(ctx, passphrase); err != nil {
+			return fmt.Errorf("unlock PKI: %w", err)
+		}
+		log.InfoContext(ctx, "unlocked PKI keys into memguard enclave")
+	}
+	return nil
+}
+
+func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) {
+	if isLoopbackAddr(cfg.listenAddr) {
+		return
+	}
+	if cfg.tlsCert == "" || cfg.tlsKey == "" {
+		log.WarnContext(ctx, "admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.listenAddr)
+	}
+	if cfg.mtlsHeader != "" {
+		log.WarnContext(ctx, "--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.listenAddr)
+	}
+}
+
+func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, log *slog.Logger) (workflow.Runner, error) {
+	if strings.EqualFold(cfg.temporalMode, "off") {
+		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, log), nil
+	}
+	return workflow.Start(ctx, &workflow.Config{
+		Mode:             cfg.temporalMode,
+		Address:          cfg.temporalAddress,
+		Namespace:        cfg.temporalNamespace,
+		DBPath:           cfg.resolvedTemporalDB(),
+		FrontendPort:     cfg.temporalPort,
+		TLSCert:          cfg.temporalTLSCert,
+		TLSKey:           cfg.temporalTLSKey,
+		TLSCA:            cfg.temporalTLSCA,
+		MaintainInterval: cfg.maintainInterval,
+		DB:               sqldb,
+		BackupDir:        cfg.backupDir,
+		BackupInterval:   cfg.backupInterval,
+		BackupKeep:       cfg.backupKeep,
+		AlertWebhook:     cfg.alertWebhook,
+		AlertWindow:      cfg.alertWindow,
+	}, engine, log)
+}
+
+func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, acmeHandler, estHandler http.Handler, oidcHandler *auth.OIDCHandler, webauthnHandler *auth.WebAuthnHandler, cliLoginHandler *auth.CLILoginHandler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/", web.Handler())
+	apiOpts := api.Options{
+		Reflect:                cfg.reflect,
+		CORSOrigins:            splitCSV(cfg.corsOrigins),
+		RateLimit:              true,
+		HasWebAuthnCredentials: webauthnHandler.HasCredentials,
+	}
+	if oidcHandler != nil {
+		apiOpts.OIDCEnabled = true
+		apiOpts.OIDCDisplayName = oidcHandler.DisplayName()
+	}
+	apiSrv := api.New(engine, authMgr, apiOpts)
+	handler := apiSrv.Mount(mux)
+
+	outer := http.NewServeMux()
+	if acmeHandler != nil {
+		outer.Handle("/acme/", acmeHandler)
+	}
+	if estHandler != nil {
+		outer.Handle("/.well-known/est/", estHandler)
+	}
+	if oidcHandler != nil {
+		outer.Handle("/auth/oidc/", oidcHandler)
+	}
+	if webauthnHandler != nil {
+		outer.Handle("/auth/webauthn/", webauthnHandler)
+	}
+	if cliLoginHandler != nil {
+		outer.Handle("/auth/cli/", cliLoginHandler)
+	}
+	outer.Handle("/", handler)
+	handler = otelhttp.NewHandler(outer, "piv-pki-admin")
+
+	protos := new(http.Protocols)
+	protos.SetHTTP1(true)
+	protos.SetUnencryptedHTTP2(true)
+
+	srv := &http.Server{
+		Addr:              cfg.listenAddr,
+		Handler:           handler,
+		Protocols:         protos,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	if cfg.tlsCert != "" && cfg.tlsKey != "" {
+		srv.TLSConfig = tlsconfig.Server(tls.RequestClientCert)
+		protos.SetHTTP2(true)
+	}
+	return srv
+}
+
+func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
+	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled, "oidc", cfg.oidcIssuer != "")
+	var err error
+	if hasTLS {
+		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		errCh <- fmt.Errorf("admin server: %w", err)
+	}
+}

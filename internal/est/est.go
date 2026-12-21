@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/auth"
-	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 )
 
 const (
@@ -27,6 +28,13 @@ const (
 	defaultValidity = 90
 )
 
+// CA is the minimal CA engine boundary consumed by the EST server.
+type CA interface {
+	ListAuthorities(ctx context.Context) ([]sqlcgen.Authority, error)
+	IssueACMECertDER(ctx context.Context, csrDER []byte, dnsNames []string, ipAddrs []net.IP, notBefore, notAfter time.Time, actor string) ([][]byte, string, error)
+	Queries() sqlcgen.Querier
+}
+
 // Options configures the RFC 7030 EST server.
 type Options struct {
 	ValidityDays int // default 90
@@ -34,7 +42,7 @@ type Options struct {
 
 // NewHandler returns an http.Handler serving RFC 7030 EST endpoints under
 // /.well-known/est/.
-func NewHandler(engine *ca.Engine, authMgr auth.Authenticator, opts Options) http.Handler {
+func NewHandler(engine CA, authMgr auth.Authenticator, opts Options) http.Handler {
 	if opts.ValidityDays <= 0 {
 		opts.ValidityDays = defaultValidity
 	}
@@ -51,7 +59,7 @@ func NewHandler(engine *ca.Engine, authMgr auth.Authenticator, opts Options) htt
 }
 
 type server struct {
-	ca           *ca.Engine
+	ca           CA
 	auth         auth.Authenticator
 	validityDays int
 	mux          *http.ServeMux

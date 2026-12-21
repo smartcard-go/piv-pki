@@ -18,10 +18,16 @@ import (
 	"github.com/misiektoja/go-acme-server/challenge"
 	"github.com/misiektoja/go-acme-server/nonce"
 
-	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/num"
 )
+
+// CA is the minimal CA engine boundary consumed by the embedded ACME server.
+type CA interface {
+	Queries() sqlcgen.Querier
+	IssueACMECertDER(ctx context.Context, csrDER []byte, dnsNames []string, ipAddrs []net.IP, notBefore, notAfter time.Time, actor string) ([][]byte, string, error)
+	RevokeCertificateByDER(ctx context.Context, certDER []byte, reason int32, actor string) error
+}
 
 // defaultHomelabNetworks permits RFC 1918 private LANs and IPv6 ULA in addition
 // to public addresses so homelab ACME clients (Caddy, certbot, Traefik) can
@@ -48,7 +54,7 @@ type Options struct {
 // New constructs an RFC 8555 *acmeserver.Server backed by engine and sqldb.
 // Callers must mount the returned server under the path of opts.BaseURL and
 // run srv.Run(ctx) in a goroutine to process challenge validations and issuance.
-func New(ctx context.Context, engine *ca.Engine, sqldb *sql.DB, opts Options) (*acmeserver.Server, error) {
+func New(ctx context.Context, engine CA, sqldb *sql.DB, opts Options) (*acmeserver.Server, error) {
 	if opts.ValidityDays <= 0 {
 		opts.ValidityDays = 90
 	}
@@ -123,7 +129,7 @@ func (systemResolver) LookupTXT(ctx context.Context, name string) ([]string, err
 // ---------------------------------------------------------------------------
 
 type caIssuer struct {
-	engine       *ca.Engine
+	engine       CA
 	validityDays int
 	mu           sync.Mutex
 	ops          map[string]acmeserver.IssueResult
@@ -193,7 +199,7 @@ func (i *caIssuer) Issue(ctx context.Context, req acmeserver.IssueRequest) (acme
 }
 
 type caRevoker struct {
-	engine *ca.Engine
+	engine CA
 	mu     sync.Mutex
 	ops    map[string]bool
 }
