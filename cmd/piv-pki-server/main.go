@@ -142,6 +142,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		if err != nil {
 			return err
 		}
+		authMgr.SetBearerVerifier(oidcHandler.VerifyBearerToken)
 	}
 	webauthnHandler := initWebAuthnHandler(engine, authMgr)
 	cliLoginHandler := initCLILoginHandler(engine, authMgr)

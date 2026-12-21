@@ -24,8 +24,23 @@ import (
 const keyringService = "piv-pki"
 
 type savedCredentials struct {
-	Server string `json:"server"`
-	Token  string `json:"token,omitempty"`
+	Server       string    `json:"server"`
+	AuthType     string    `json:"auth_type,omitempty"` // "" / "api_token" or "oidc"
+	Token        string    `json:"token,omitempty"`
+	OIDCIssuer   string    `json:"oidc_issuer,omitempty"`
+	OIDCClientID string    `json:"oidc_client_id,omitempty"`
+	AccessToken  string    `json:"access_token,omitempty"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	IDToken      string    `json:"id_token,omitempty"`
+	Expiry       time.Time `json:"expiry,omitzero"`
+}
+
+type keyringSecrets struct {
+	Token        string    `json:"token,omitempty"`
+	AccessToken  string    `json:"access_token,omitempty"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	IDToken      string    `json:"id_token,omitempty"`
+	Expiry       time.Time `json:"expiry,omitzero"`
 }
 
 func credentialsPath() (string, error) {
@@ -49,24 +64,53 @@ func loadSavedCredentials() (savedCredentials, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return savedCredentials{}, err
 	}
-	if c.Token == "" && c.Server != "" {
-		if tok, kErr := keyring.Get(keyringService, c.Server); kErr == nil && tok != "" {
-			c.Token = tok
+	if c.Server != "" && c.Token == "" && c.AccessToken == "" && c.IDToken == "" {
+		if raw, kErr := keyring.Get(keyringService, c.Server); kErr == nil && raw != "" {
+			if strings.HasPrefix(raw, "{") {
+				var sec keyringSecrets
+				if jErr := json.Unmarshal([]byte(raw), &sec); jErr == nil {
+					c.Token = sec.Token
+					c.AccessToken = sec.AccessToken
+					c.RefreshToken = sec.RefreshToken
+					c.IDToken = sec.IDToken
+					c.Expiry = sec.Expiry
+				}
+			} else {
+				c.Token = raw
+			}
 		}
 	}
 	return c, nil
 }
 
-// saveCredentials stores the token in the OS keyring when available and writes
-// only the server URL to credentials.json. On headless systems without an OS
-// keyring, it falls back to writing the token to 0600 credentials.json.
-func saveCredentials(c savedCredentials) (bool, error) {
+// saveCredentials stores secret tokens in the OS keyring when available and
+// writes only non-secret metadata to credentials.json. On headless systems
+// without an OS keyring, it falls back to writing secrets to 0600 credentials.json.
+func saveCredentials(c *savedCredentials) (bool, error) {
 	usedKeyring := false
-	fileCreds := c
-	if c.Server != "" && c.Token != "" {
-		if err := keyring.Set(keyringService, c.Server, c.Token); err == nil {
-			usedKeyring = true
-			fileCreds.Token = ""
+	fileCreds := *c
+	if c.Server != "" && (c.Token != "" || c.AccessToken != "" || c.IDToken != "" || c.RefreshToken != "") {
+		secretVal := c.Token
+		if c.AuthType == "oidc" {
+			secBytes, mErr := json.Marshal(keyringSecrets{ //nolint:gosec // G117: intentional serialization of OIDC tokens for OS keyring
+				AccessToken:  c.AccessToken,
+				RefreshToken: c.RefreshToken,
+				IDToken:      c.IDToken,
+				Expiry:       c.Expiry,
+			})
+			if mErr == nil {
+				secretVal = string(secBytes)
+			}
+		}
+		if secretVal != "" {
+			if err := keyring.Set(keyringService, c.Server, secretVal); err == nil {
+				usedKeyring = true
+				fileCreds.Token = ""
+				fileCreds.AccessToken = ""
+				fileCreds.RefreshToken = ""
+				fileCreds.IDToken = ""
+				fileCreds.Expiry = time.Time{}
+			}
 		}
 	}
 	p, err := credentialsPath()
@@ -76,7 +120,7 @@ func saveCredentials(c savedCredentials) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return usedKeyring, err
 	}
-	b, err := json.MarshalIndent(fileCreds, "", "  ")
+	b, err := json.MarshalIndent(fileCreds, "", "  ") //nolint:gosec // G117: intentional 0600 credentials file fallback when OS keyring is unavailable
 	if err != nil {
 		return usedKeyring, err
 	}
@@ -89,16 +133,32 @@ func saveCredentials(c savedCredentials) (bool, error) {
 func (a *App) loginCmd() *cobra.Command {
 	var noBrowser bool
 	var name string
+	var useOIDC bool
+	var oidcIssuer string
+	var oidcClientID string
+	var oidcScopes string
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "authenticate piv-pki CLI via browser (password, OIDC, or passkey)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if useOIDC || strings.TrimSpace(oidcIssuer) != "" {
+				return a.runOIDCLogin(cmd.Context(), oidcLoginOpts{
+					issuer:    oidcIssuer,
+					clientID:  oidcClientID,
+					scopes:    oidcScopes,
+					noBrowser: noBrowser,
+				})
+			}
 			return a.runCLILogin(cmd.Context(), name, noBrowser)
 		},
 	}
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "print the login URL instead of opening a browser")
 	cmd.Flags().StringVar(&name, "name", "", "label for the minted API token (defaults to hostname)")
+	cmd.Flags().BoolVar(&useOIDC, "oidc", false, "authenticate directly with the OIDC provider (stores access + refresh tokens and auto-refreshes)")
+	cmd.Flags().StringVar(&oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (auto-discovered from server when omitted)")
+	cmd.Flags().StringVar(&oidcClientID, "oidc-client-id", "", "OIDC public client ID (auto-discovered from server when omitted)")
+	cmd.Flags().StringVar(&oidcScopes, "oidc-scopes", "openid profile email offline_access", "space-separated OIDC scopes")
 	return cmd
 }
 
@@ -201,7 +261,7 @@ func (a *App) runCLILogin(ctx context.Context, name string, noBrowser bool) erro
 
 	select {
 	case tok := <-tokenCh:
-		usedKeyring, err := saveCredentials(savedCredentials{Server: baseURL, Token: tok})
+		usedKeyring, err := saveCredentials(&savedCredentials{Server: baseURL, Token: tok})
 		if err != nil {
 			return fmt.Errorf("save credentials: %w", err)
 		}

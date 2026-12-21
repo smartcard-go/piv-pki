@@ -298,3 +298,73 @@ func TestOIDCDisallowedEmailAndBadState(t *testing.T) {
 		t.Fatalf("bad state redirect = %q, want oidc_error", got)
 	}
 }
+
+func TestOIDCBearerVerificationAndCLIConfig(t *testing.T) {
+	idp := newMockOIDCProvider(t)
+	mgr := newTestAuthManager(t)
+
+	h, err := auth.NewOIDCHandler(t.Context(), mgr, &auth.OIDCConfig{
+		IssuerURL:   idp.srv.URL,
+		ClientID:    "piv-pki-client",
+		AllowEmails: []string{"alice@example.com"},
+		HTTPClient:  idp.srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetBearerVerifier(h.VerifyBearerToken)
+
+	// 1. CLI discovery endpoint returns issuer + client_id.
+	cfgRec := httptest.NewRecorder()
+	h.ServeHTTP(cfgRec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://pki.example.com/auth/oidc/cli-config", nil))
+	if cfgRec.Code != http.StatusOK {
+		t.Fatalf("cli-config status = %d, want 200", cfgRec.Code)
+	}
+	var cliCfg map[string]string
+	if err := json.NewDecoder(cfgRec.Body).Decode(&cliCfg); err != nil {
+		t.Fatal(err)
+	}
+	if cliCfg["issuer"] != idp.srv.URL || cliCfg["client_id"] != "piv-pki-client" {
+		t.Fatalf("unexpected cli-config: %+v", cliCfg)
+	}
+
+	// 2. Allowed OIDC JWT authenticates via Authorization: Bearer.
+	now := time.Now().Unix()
+	goodJWT, err := idp.signJWT(map[string]any{
+		"iss":            idp.srv.URL,
+		"sub":            "user-1",
+		"aud":            "piv-pki-client",
+		"exp":            now + 300,
+		"iat":            now,
+		"email":          "alice@example.com",
+		"email_verified": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://pki.example.com/", nil)
+	req.Header.Set("Authorization", "Bearer "+goodJWT)
+	subj, role, ok := mgr.AuthenticateWithRole(t.Context(), req)
+	if !ok || subj != "oidc:alice@example.com" || role != auth.RoleAdmin {
+		t.Fatalf("AuthenticateWithRole = (%q, %q, %v), want (oidc:alice@example.com, admin, true)", subj, role, ok)
+	}
+
+	// 3. Disallowed email JWT is rejected.
+	badJWT, err := idp.signJWT(map[string]any{
+		"iss":            idp.srv.URL,
+		"sub":            "user-2",
+		"aud":            "piv-pki-client",
+		"exp":            now + 300,
+		"iat":            now,
+		"email":          "mallory@example.com",
+		"email_verified": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqBad := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://pki.example.com/", nil)
+	reqBad.Header.Set("Authorization", "Bearer "+badJWT)
+	if _, _, ok := mgr.AuthenticateWithRole(t.Context(), reqBad); ok {
+		t.Fatal("expected disallowed email OIDC JWT to be rejected")
+	}
+}

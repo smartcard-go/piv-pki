@@ -77,7 +77,7 @@ func (a *App) enrollCmd() *cobra.Command {
 
 func (a *App) runEnroll(ctx context.Context, cmd *cobra.Command, f *enrollFlags) error {
 	if a.Server != "" || os.Getenv("PIV_PKI_SERVER") != "" {
-		tok := a.authToken()
+		tok := a.authToken(ctx)
 		if tok == "" {
 			return clierr.Usage("remote enrollment requires --token (or PIV_PKI_TOKEN)")
 		}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -36,24 +37,7 @@ func (a *App) serverURL() (string, error) {
 	return strings.TrimRight(u, "/"), nil
 }
 
-func (a *App) authToken() string {
-	if a.Token != "" {
-		return a.Token
-	}
-	if tok := os.Getenv("PIV_PKI_TOKEN"); tok != "" {
-		return tok
-	}
-	if creds, err := loadSavedCredentials(); err == nil {
-		return creds.Token
-	}
-	return ""
-}
-
-func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {
-	baseURL, err := a.serverURL()
-	if err != nil {
-		return nil, err
-	}
+func (a *App) httpClient() *http.Client {
 	baseTr, ok := http.DefaultTransport.(*http.Transport)
 	var trHTTP *http.Transport
 	if ok {
@@ -62,23 +46,56 @@ func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {
 		trHTTP = &http.Transport{}
 	}
 	trHTTP.TLSClientConfig = tlsconfig.Client(a.Insecure)
-	hc := &http.Client{Transport: trHTTP}
+	return &http.Client{Transport: trHTTP}
+}
+
+func (a *App) authToken(ctx context.Context) string {
+	if a.Token != "" {
+		return a.Token
+	}
+	if tok := os.Getenv("PIV_PKI_TOKEN"); tok != "" {
+		return tok
+	}
+	creds, err := loadSavedCredentials()
+	if err != nil {
+		return ""
+	}
+	if creds.AuthType == "oidc" {
+		if creds.RefreshToken != "" && (creds.Expiry.IsZero() || time.Until(creds.Expiry) < time.Minute) {
+			refreshCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			if refreshed, rErr := refreshOIDCCredentials(refreshCtx, a.httpClient(), &creds); rErr == nil {
+				creds = refreshed
+			}
+		}
+		if creds.IDToken != "" {
+			return creds.IDToken
+		}
+		return creds.AccessToken
+	}
+	return creds.Token
+}
+
+func (a *App) rpcClient(useAuth bool) (*connect.Client, error) {
+	baseURL, err := a.serverURL()
+	if err != nil {
+		return nil, err
+	}
+	hc := a.httpClient()
 	tr := connecthttp.NewTransport(hc, baseURL)
 	if !useAuth {
 		return connect.NewClient(tr), nil
 	}
-	tok := a.authToken()
-	var interceptors []connect.ClientInterceptor
-	if tok != "" {
-		interceptors = append(interceptors, func(next connect.ClientFunc) connect.ClientFunc {
-			return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+	return connect.NewClient(tr, func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			if tok := a.authToken(ctx); tok != "" {
 				ctx, ci := connect.NewClientContext(ctx)
 				ci.RequestHeader().Set("Authorization", "Bearer "+tok)
 				return next(ctx, spec)
 			}
-		})
-	}
-	return connect.NewClient(tr, interceptors...), nil
+			return next(ctx, spec)
+		}
+	}), nil
 }
 
 func authenticateAdmin(ctx context.Context, card *piv.Card, key []byte, alg piv.Algorithm) error {

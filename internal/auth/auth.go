@@ -62,12 +62,23 @@ type Options struct {
 	MTLSAllowedHex []string // uppercase SHA-256 fingerprints allowed as admin
 }
 
+// BearerVerifier validates an external bearer token (such as an OIDC JWT) and
+// returns the authenticated subject and role.
+type BearerVerifier func(ctx context.Context, rawToken string) (subject, role string, ok bool)
+
 // Manager provides authentication and token management backed by sqlcgen.Querier.
 type Manager struct {
-	q       sqlcgen.Querier
-	allowed map[string]bool
-	header  string
-	setupMu sync.Mutex
+	q              sqlcgen.Querier
+	allowed        map[string]bool
+	header         string
+	setupMu        sync.Mutex
+	bearerVerifier BearerVerifier
+}
+
+// SetBearerVerifier registers an optional fallback verifier for bearer tokens
+// (e.g. OIDC JWTs from `piv-pki login --oidc`).
+func (m *Manager) SetBearerVerifier(v BearerVerifier) {
+	m.bearerVerifier = v
 }
 
 // New constructs an auth Manager.
@@ -310,7 +321,13 @@ func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.T
 		})
 		return "token:" + rec.Name, RoleAdmin, true
 	}
-	return m.checkSession(ctx, tok, now)
+	if subj, rle, ok := m.checkSession(ctx, tok, now); ok {
+		return subj, rle, true
+	}
+	if m.bearerVerifier != nil {
+		return m.bearerVerifier(ctx, tok)
+	}
+	return "", "", false
 }
 
 func (m *Manager) authenticateMTLS(r *http.Request) (string, bool) {

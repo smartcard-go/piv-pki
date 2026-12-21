@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,10 +47,12 @@ type oidcTx struct {
 	expiresAt   time.Time
 }
 
-// OIDCHandler serves /auth/oidc/login and /auth/oidc/callback using
-// Authorization Code Flow with PKCE (S256) and OIDC ID token verification.
+// OIDCHandler serves /auth/oidc/login, /auth/oidc/callback, and
+// /auth/oidc/cli-config using Authorization Code Flow with PKCE (S256) and
+// OIDC ID token verification.
 type OIDCHandler struct {
 	auth        Authenticator
+	issuerURL   string
 	endpoint    oauth2.Endpoint
 	clientID    string
 	clientSec   string
@@ -98,6 +101,7 @@ func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg *OIDCConfig)
 
 	h := &OIDCHandler{
 		auth:        authMgr,
+		issuerURL:   issuer,
 		endpoint:    provider.Endpoint(),
 		clientID:    clientID,
 		clientSec:   cfg.ClientSecret,
@@ -116,7 +120,42 @@ func NewOIDCHandler(ctx context.Context, authMgr Authenticator, cfg *OIDCConfig)
 	}
 	h.mux.HandleFunc("GET /auth/oidc/login", h.handleLogin)
 	h.mux.HandleFunc("GET /auth/oidc/callback", h.handleCallback)
+	h.mux.HandleFunc("GET /auth/oidc/cli-config", h.handleCLIConfig)
 	return h, nil
+}
+
+func (h *OIDCHandler) handleCLIConfig(w http.ResponseWriter, _ *http.Request) {
+	b, err := json.Marshal(map[string]string{
+		"issuer":    h.issuerURL,
+		"client_id": h.clientID,
+	})
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(b)
+}
+
+// VerifyBearerToken verifies an OIDC JWT presented in Authorization: Bearer
+// using the provider's JWKS and applies the same email/group/role policy as
+// browser OIDC login.
+func (h *OIDCHandler) VerifyBearerToken(ctx context.Context, rawToken string) (subject, role string, ok bool) {
+	if strings.Count(rawToken, ".") != 2 {
+		return "", "", false
+	}
+	if h.httpClient != nil {
+		ctx = oidc.ClientContext(ctx, h.httpClient)
+	}
+	idToken, err := h.verifier.Verify(ctx, rawToken)
+	if err != nil {
+		return "", "", false
+	}
+	identity, resolvedRole, err := h.resolveIdentityAndRole(idToken)
+	if err != nil {
+		return "", "", false
+	}
+	return "oidc:" + identity, resolvedRole, true
 }
 
 func normalizeSet(items []string) map[string]bool {
