@@ -35,3 +35,7 @@ func (c *ocspCache) put(reqDER, resp []byte, _ time.Time) {
 	}
 	c.lru.Add(sha256.Sum256(reqDER), append([]byte(nil), resp...))
 }
+
+func (c *ocspCache) purge() {
+	c.lru.Purge()
+}

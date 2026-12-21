@@ -46,7 +46,7 @@ func (a *App) httpClient() *http.Client {
 		trHTTP = &http.Transport{}
 	}
 	trHTTP.TLSClientConfig = tlsconfig.Client(a.Insecure)
-	return &http.Client{Transport: trHTTP}
+	return &http.Client{Transport: trHTTP, Timeout: 30 * time.Second}
 }
 
 func (a *App) authToken(ctx context.Context) string {

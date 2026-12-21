@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 	"github.com/smartcard-go/piv-pki/internal/notify"
 )
 
@@ -31,15 +32,27 @@ const (
 	AuditVerifyScheduleID = "piv-pki-audit-verify"
 )
 
+// Engine is the narrow CA surface required by Temporal background activities.
+// Implemented by *ca.Engine.
+type Engine interface {
+	Maintain(ctx context.Context) error
+	RegenerateCRLs(ctx context.Context, actor string) error
+	RotateOCSPResponder(ctx context.Context, issuerName, actor string) (sqlcgen.Authority, error)
+	Backup(ctx context.Context, sqldb *sql.DB, destPath string) error
+	BackupAge(ctx context.Context, sqldb *sql.DB, destPath string, recipientStrs []string) error
+	ExpiringItems(ctx context.Context, within time.Duration) ([]ca.ExpiringItem, error)
+	VerifyAuditChain(ctx context.Context) (ca.AuditChainReport, error)
+}
+
 // Activities exposes CA engine operations as Temporal activities.
 type Activities struct {
-	Engine              *ca.Engine
+	Engine              Engine
 	DB                  *sql.DB
 	BackupDir           string
 	BackupKeep          int
 	BackupAgeRecipients []string
 	Notifier            notify.Notifier
-	EmailNotifier       *notify.EmailNotifier
+	EmailNotifier       notify.DirectSender
 	AlertWebhook        string // legacy fallback when Notifier is nil
 	AlertWindow         time.Duration
 }

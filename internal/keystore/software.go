@@ -2,9 +2,11 @@ package keystore
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/awnumar/memguard"
@@ -14,12 +16,15 @@ import (
 
 // Software is a pure-Go Provider backed by PBES2 PKCS#8 (PBKDF2-HMAC-SHA-256 +
 // AES-256-CBC) at rest and a memguard encrypted enclave for the passphrase in RAM.
+// It also transparently loads hardware-backed TPM 2.0 (TSS2 PRIVATE KEY) and
+// PIV smart-card (PIV HARDWARE KEY) authority handles.
 type Software struct {
 	mu         sync.RWMutex
 	passphrase *memguard.Enclave
 	signers    map[string]crypto.Signer
 	unlocked   bool
 	tpmDevice  string
+	pivPIN     *memguard.Enclave
 }
 
 // NewSoftware constructs a locked Software keystore.
@@ -37,6 +42,18 @@ func (s *Software) SetTPMDevice(devicePath string) {
 	s.tpmDevice = devicePath
 }
 
+// SetPIVPIN seals the optional smart-card PIN used when opening PIV HARDWARE KEY
+// authority signers during Unlock.
+func (s *Software) SetPIVPIN(pin []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(pin) == 0 {
+		s.pivPIN = nil
+		return
+	}
+	s.pivPIN = memguard.NewEnclave(bytes.Clone(pin))
+}
+
 // Init seals passphrase and marks the keystore unlocked (for fresh InitPKI).
 func (s *Software) Init(passphrase []byte) error {
 	if len(passphrase) == 0 {
@@ -50,14 +67,24 @@ func (s *Software) Init(passphrase []byte) error {
 }
 
 // Unlock decrypts all online authority records into memory using passphrase,
-// and loads any hardware-backed TPM 2.0 signing key blobs.
+// and loads any hardware-backed TPM 2.0 or PIV smart-card signing handles.
 func (s *Software) Unlock(passphrase []byte, records []Record) error {
 	if len(passphrase) == 0 {
 		return errors.New("keystore: empty passphrase")
 	}
 	s.mu.RLock()
 	tpmDev := s.tpmDevice
+	pivPINEnc := s.pivPIN
 	s.mu.RUnlock()
+
+	var pivPIN []byte
+	if pivPINEnc != nil {
+		if lb, err := pivPINEnc.Open(); err == nil {
+			pivPIN = bytes.Clone(lb.Bytes())
+			lb.Destroy()
+			defer clear(pivPIN)
+		}
+	}
 
 	loaded := make(map[string]crypto.Signer, len(records))
 	for _, r := range records {
@@ -68,31 +95,52 @@ func (s *Software) Unlock(passphrase []byte, records []Record) error {
 			signer crypto.Signer
 			err    error
 		)
-		if IsTPMKeyBlob(r.Wrapped) {
+		switch {
+		case IsTPMKeyBlob(r.Wrapped):
 			signer, err = LoadTPMKey(tpmDev, r.Wrapped)
-		} else {
+		case IsPIVKeyPEM(r.Wrapped):
+			h, hErr := ParsePIVKeyHandle(r.Wrapped)
+			if hErr != nil {
+				err = hErr
+			} else if slot, sErr := ParsePIVSlot(h.Slot); sErr != nil {
+				err = sErr
+			} else {
+				signer, err = OpenPIVSigner(context.Background(), h.Reader, slot, pivPIN)
+			}
+		default:
 			signer, err = pkcs8.Decrypt(r.Wrapped, passphrase)
 		}
 		if err != nil {
+			closeSigners(loaded)
 			return fmt.Errorf("keystore: unlock %s: %w", r.Name, err)
 		}
 		loaded[r.Name] = signer
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	closeSigners(s.signers)
 	s.passphrase = memguard.NewEnclave(bytes.Clone(passphrase))
 	s.signers = loaded
 	s.unlocked = true
 	return nil
 }
 
-// Lock drops the passphrase enclave and all cached signers.
+// Lock drops the passphrase enclave and closes/clears all cached signers.
 func (s *Software) Lock() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.passphrase = nil
+	closeSigners(s.signers)
 	clear(s.signers)
 	s.unlocked = false
+}
+
+func closeSigners(m map[string]crypto.Signer) {
+	for _, signer := range m {
+		if c, ok := signer.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}
 }
 
 // Close is an alias for Lock.

@@ -82,6 +82,27 @@ type Engine struct {
 	unlocked    bool
 	authorities map[string]*loadedAuthority
 	pending     map[string]*pendingEnrollment // keyed by card_uuid
+	onRevoke    []func()
+}
+
+// OnRevoke registers a callback invoked whenever a certificate or card is
+// revoked (e.g. to immediately invalidate the public OCSP response cache).
+func (e *Engine) OnRevoke(fn func()) {
+	if fn == nil {
+		return
+	}
+	e.mu.Lock()
+	e.onRevoke = append(e.onRevoke, fn)
+	e.mu.Unlock()
+}
+
+func (e *Engine) fireOnRevoke() {
+	e.mu.RLock()
+	fns := append([]func(){}, e.onRevoke...)
+	e.mu.RUnlock()
+	for _, fn := range fns {
+		fn()
+	}
 }
 
 // New creates a new Engine backed by sqldb using the default software keystore.
@@ -275,6 +296,11 @@ func (e *Engine) Maintain(ctx context.Context) error {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for k, p := range e.pending {
+		if now.After(p.expires) {
+			delete(e.pending, k)
+		}
+	}
 	if !e.unlocked || e.cfg == nil {
 		return nil
 	}
@@ -306,11 +332,6 @@ func (e *Engine) Maintain(ctx context.Context) error {
 			if err := e.buildCRLLocked(ctx, la, false, now); err != nil {
 				return err
 			}
-		}
-	}
-	for k, p := range e.pending {
-		if now.After(p.expires) {
-			delete(e.pending, k)
 		}
 	}
 	return nil

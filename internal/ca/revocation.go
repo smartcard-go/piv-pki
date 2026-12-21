@@ -287,6 +287,7 @@ func (e *Engine) RevokeCertificate(ctx context.Context, serial string, reason in
 		}
 	}
 	e.mu.Unlock()
+	e.fireOnRevoke()
 	telemetry.RecordCertRevoked(ctx, strconv.Itoa(int(reason)))
 	e.audit(ctx, actor, "cert.revoke", "certificate", serial, fmt.Sprintf("reason=%d", reason))
 	return e.q.GetCertificate(ctx, serial)

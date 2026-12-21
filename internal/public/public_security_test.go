@@ -121,4 +121,27 @@ func TestPublicSecurityHeadersETagQRAllowlistMinimalAndOCSPCache(t *testing.T) {
 	if got := counting.calls.Load(); got != 1 {
 		t.Fatalf("AnswerOCSP called %d times for 2 identical requests, want 1 (cached)", got)
 	}
+	// InvalidateOCSPCache must force immediate refresh on next request.
+	hOCSP.InvalidateOCSPCache()
+	rAfter := httptest.NewRecorder()
+	hOCSP.ServeHTTP(rAfter, httptest.NewRequestWithContext(ctx, http.MethodPost, "/ocsp", bytes.NewReader([]byte("dummy-ocsp-der"))))
+	if got := counting.calls.Load(); got != 2 {
+		t.Fatalf("AnswerOCSP called %d times after InvalidateOCSPCache, want 2", got)
+	}
+
+	// 4. /readyz reports 503 when ReadyCheck fails and 200 when nil/passing.
+	hNotReady := NewHandlerWithOptions(eng, Options{
+		Minimal:    true,
+		ReadyCheck: func(context.Context) error { return context.DeadlineExceeded },
+	})
+	r503 := httptest.NewRecorder()
+	hNotReady.ServeHTTP(r503, httptest.NewRequestWithContext(ctx, http.MethodGet, "/readyz", nil))
+	if r503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("GET /readyz (failing check) = %d, want 503", r503.Code)
+	}
+	r200 := httptest.NewRecorder()
+	hMin.ServeHTTP(r200, httptest.NewRequestWithContext(ctx, http.MethodGet, "/readyz", nil))
+	if r200.Code != http.StatusOK {
+		t.Fatalf("GET /readyz (healthy) = %d, want 200", r200.Code)
+	}
 }

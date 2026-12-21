@@ -41,59 +41,106 @@ type Source interface {
 	AnswerOCSP(ctx context.Context, reqDER []byte) ([]byte, error)
 }
 
+// SSHSource is an optional extension of Source for serving OpenSSH CA public
+// keys, known_hosts, and revoked key lists.
+type SSHSource interface {
+	SSHRevokedKeys(ctx context.Context) ([]byte, error)
+	ListSSHAuthorities(ctx context.Context) ([]sqlcgen.SshAuthority, error)
+}
+
 // Options configures the public PKI distribution handler.
 type Options struct {
 	// Minimal restricts the public surface strictly to RFC 5280 endpoints
-	// (CRL, delta CRL, AIA/SIA .p7c, CA .cer/.pem, /ocsp, /healthz) and disables
-	// /qr/*, /ssh/*, and .mobileconfig. Recommended for internet-facing servers.
+	// (CRL, AIA, CA certs, OCSP, /healthz, /readyz) and disables /qr/*, /ssh/*,
+	// and .mobileconfig. Recommended for internet-facing servers.
 	Minimal bool
+	// ReadyCheck is an optional readiness probe invoked by GET /readyz
+	// (e.g. SQLite ping + CA unlock check). Nil defaults to 200 ok.
+	ReadyCheck func(ctx context.Context) error
 }
 
-// NewHandler returns an http.Handler serving public PKI distribution endpoints
+// Handler serves public PKI distribution endpoints and exposes
+// InvalidateOCSPCache for immediate OCSP cache purging on revocation.
+type Handler struct {
+	src     Source
+	opts    Options
+	ocspSem chan struct{}
+	cache   *ocspCache
+}
+
+// NewHandler returns a Handler serving public PKI distribution endpoints
 // with default options.
-func NewHandler(src Source) http.Handler {
+func NewHandler(src Source) *Handler {
 	return NewHandlerWithOptions(src, Options{})
 }
 
-// NewHandlerWithOptions returns an http.Handler serving public PKI distribution
+// NewHandlerWithOptions returns a Handler serving public PKI distribution
 // endpoints with bounded OCSP response caching, ETag support, and strict headers.
-func NewHandlerWithOptions(src Source, opts Options) http.Handler {
-	ocspSem := make(chan struct{}, 8)
-	cache := newOCSPCache()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setPublicSecurityHeaders(w)
-		p := strings.TrimPrefix(stripBasePath(src, r.URL.Path), "/")
+func NewHandlerWithOptions(src Source, opts Options) *Handler {
+	return &Handler{
+		src:     src,
+		opts:    opts,
+		ocspSem: make(chan struct{}, 8),
+		cache:   newOCSPCache(),
+	}
+}
 
-		if p == "ocsp" || strings.HasPrefix(p, "ocsp/") {
-			release, ok := acquireOCSP(r.Context(), ocspSem)
-			if !ok {
-				writeOCSP(w, ocsp.TryLaterErrorResponse)
-				return
-			}
-			defer release()
-			handleOCSP(w, r, src, cache, strings.TrimPrefix(p, "ocsp/"))
+// InvalidateOCSPCache immediately evicts all cached OCSP responses (called on
+// certificate or card revocation so /ocsp never serves a stale "good" status).
+func (h *Handler) InvalidateOCSPCache() {
+	h.cache.purge()
+}
+
+// ServeHTTP dispatches public PKI HTTP requests.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setPublicSecurityHeaders(w)
+	p := strings.TrimPrefix(stripBasePath(h.src, r.URL.Path), "/")
+
+	if p == "ocsp" || strings.HasPrefix(p, "ocsp/") {
+		release, ok := acquireOCSP(r.Context(), h.ocspSem)
+		if !ok {
+			writeOCSP(w, ocsp.TryLaterErrorResponse)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		defer release()
+		handleOCSP(w, r, h.src, h.cache, strings.TrimPrefix(p, "ocsp/"))
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if p == "readyz" {
+		serveReadyz(w, r, h.opts.ReadyCheck)
+		return
+	}
+	if !h.opts.Minimal {
+		if target, ok := strings.CutPrefix(p, "qr/"); ok && target != "" {
+			serveQR(w, r, h.src, target)
 			return
 		}
-		if !opts.Minimal {
-			if target, ok := strings.CutPrefix(p, "qr/"); ok && target != "" {
-				serveQR(w, r, src, target)
-				return
-			}
-			if p == "ssh/revoked_keys" {
-				serveSSHRevokedKeys(w, r, src)
-				return
-			}
-			if p == "ssh/user-ca.pub" || p == "ssh/host-ca.pub" || p == "ssh/known_hosts" {
-				servePublicSSHCA(w, r, src, p)
-				return
-			}
+		if p == "ssh/revoked_keys" {
+			serveSSHRevokedKeys(w, r, h.src)
+			return
 		}
-		servePublicGet(w, r, src, p, opts.Minimal)
-	})
+		if p == "ssh/user-ca.pub" || p == "ssh/host-ca.pub" || p == "ssh/known_hosts" {
+			servePublicSSHCA(w, r, h.src, p)
+			return
+		}
+	}
+	servePublicGet(w, r, h.src, p, h.opts.Minimal)
+}
+
+func serveReadyz(w http.ResponseWriter, r *http.Request, check func(context.Context) error) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if check != nil {
+		if err := check(r.Context()); err != nil {
+			http.Error(w, "not ready: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+	}
+	_, _ = w.Write([]byte("ready\n"))
 }
 
 func setPublicSecurityHeaders(w http.ResponseWriter) {
@@ -120,14 +167,12 @@ func writeWithETag(w http.ResponseWriter, r *http.Request, data []byte) {
 }
 
 func serveSSHRevokedKeys(w http.ResponseWriter, r *http.Request, src Source) {
-	src2, ok := src.(interface {
-		SSHRevokedKeys(ctx context.Context) ([]byte, error)
-	})
+	sshSrc, ok := src.(SSHSource)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := src2.SSHRevokedKeys(r.Context())
+	data, err := sshSrc.SSHRevokedKeys(r.Context())
 	if err != nil {
 		http.Error(w, "revoked keys unavailable", http.StatusInternalServerError)
 		return
@@ -138,9 +183,7 @@ func serveSSHRevokedKeys(w http.ResponseWriter, r *http.Request, src Source) {
 }
 
 func servePublicSSHCA(w http.ResponseWriter, r *http.Request, src Source, p string) {
-	sshSrc, ok := src.(interface {
-		ListSSHAuthorities(ctx context.Context) ([]sqlcgen.SshAuthority, error)
-	})
+	sshSrc, ok := src.(SSHSource)
 	if !ok {
 		http.NotFound(w, r)
 		return

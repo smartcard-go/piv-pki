@@ -18,31 +18,30 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 
-	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/notify"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 )
 
 // Config controls how piv-pki-server connects to Temporal.
 type Config struct {
-	Mode                string                // "embedded", "external", or "off"
-	Address             string                // external frontend address (e.g. "127.0.0.1:7233")
-	Namespace           string                // default "default"
-	DBPath              string                // SQLite DB path for embedded mode
-	FrontendPort        int                   // optional gRPC port for embedded mode (0 = ephemeral)
-	TLSCert             string                // optional client TLS cert for external mode
-	TLSKey              string                // optional client TLS key for external mode
-	TLSCA               string                // optional root CA cert for external mode
-	MaintainInterval    time.Duration         // periodic maintenance schedule interval
-	DB                  *sql.DB               // SQLite handle for online BackupWorkflow
-	BackupDir           string                // optional directory for automated SQLite backups
-	BackupInterval      time.Duration         // default 24h
-	BackupKeep          int                   // default 7
-	BackupAgeRecipients []string              // optional filippo.io/age recipients for encrypted backups
-	Notifier            notify.Notifier       // optional notifier (webhook, Slack, email, multi) for expiry alerts
-	EmailNotifier       *notify.EmailNotifier // optional SMTP notifier for direct per-cardholder expiry emails
-	AlertWebhook        string                // legacy fallback webhook URL when Notifier is nil
-	AlertWindow         time.Duration         // default 14d
+	Mode                string              // "embedded", "external", or "off"
+	Address             string              // external frontend address (e.g. "127.0.0.1:7233")
+	Namespace           string              // default "default"
+	DBPath              string              // SQLite DB path for embedded mode
+	FrontendPort        int                 // optional gRPC port for embedded mode (0 = ephemeral)
+	TLSCert             string              // optional client TLS cert for external mode
+	TLSKey              string              // optional client TLS key for external mode
+	TLSCA               string              // optional root CA cert for external mode
+	MaintainInterval    time.Duration       // periodic maintenance schedule interval
+	DB                  *sql.DB             // SQLite handle for online BackupWorkflow
+	BackupDir           string              // optional directory for automated SQLite backups
+	BackupInterval      time.Duration       // default 24h
+	BackupKeep          int                 // default 7
+	BackupAgeRecipients []string            // optional filippo.io/age recipients for encrypted backups
+	Notifier            notify.Notifier     // optional notifier (webhook, Slack, email, multi) for expiry alerts
+	EmailNotifier       notify.DirectSender // optional direct sender for per-cardholder expiry emails
+	AlertWebhook        string              // legacy fallback webhook URL when Notifier is nil
+	AlertWindow         time.Duration       // default 14d
 }
 
 // Runtime owns the optional embedded Temporal server, SDK client, and worker.
@@ -62,7 +61,7 @@ func (r *Runtime) Client() client.Client { return r.client }
 
 // Start launches Temporal (embedded or external), registers workflows and
 // activities, starts the worker, and ensures the maintenance schedule exists.
-func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger) (*Runtime, error) {
+func Start(ctx context.Context, cfg *Config, engine Engine, log *slog.Logger) (*Runtime, error) {
 	if log == nil {
 		log = slog.Default()
 	}

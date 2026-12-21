@@ -174,11 +174,26 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	return srv
 }
 
-func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, trustedProxies *auth.TrustedProxies, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, trustedProxies *auth.TrustedProxies, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
 	if cfg.publicAddr == "" {
 		return nil
 	}
-	pubHandler := public.NewHandlerWithOptions(engine, public.Options{Minimal: cfg.publicMinimal})
+	pubHandler := public.NewHandlerWithOptions(engine, public.Options{
+		Minimal: cfg.publicMinimal,
+		ReadyCheck: func(rctx context.Context) error {
+			if err := sqldb.PingContext(rctx); err != nil {
+				return fmt.Errorf("database unreachable: %w", err)
+			}
+			if !engine.IsInitialized() {
+				return errors.New("PKI not initialized")
+			}
+			if !engine.IsUnlocked() {
+				return errors.New("PKI locked")
+			}
+			return nil
+		},
+	})
+	engine.OnRevoke(pubHandler.InvalidateOCSPCache)
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
@@ -266,9 +281,9 @@ func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) 
 	}
 }
 
-func buildNotifier(cfg *serverConfig) (notify.Notifier, *notify.EmailNotifier, error) {
+func buildNotifier(cfg *serverConfig) (notify.Notifier, notify.DirectSender, error) {
 	var list []notify.Notifier
-	var emailNotifier *notify.EmailNotifier
+	var emailNotifier notify.DirectSender
 	if strings.TrimSpace(cfg.alertWebhook) != "" {
 		var opts []notify.WebhookOption
 		if cfg.alertWebhookSecret != "" {

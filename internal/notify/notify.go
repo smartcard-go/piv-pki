@@ -36,6 +36,12 @@ type Notifier interface {
 	Send(ctx context.Context, ev *Event) error
 }
 
+// DirectSender delivers targeted messages to specific recipients (e.g. direct
+// per-cardholder expiry reminder emails). Implemented by *EmailNotifier.
+type DirectSender interface {
+	SendDirect(ctx context.Context, to []string, subject, body string) error
+}
+
 // MultiNotifier fans out each Event to multiple Notifiers and joins any errors.
 type MultiNotifier struct {
 	notifiers []Notifier

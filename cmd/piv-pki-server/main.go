@@ -175,7 +175,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	} else {
 		tsHTTP = serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	}
-	pubSrv := servePublicHTTP(ctx, cfg, engine, trustedProxies, scepHandler, log, errCh)
+	pubSrv := servePublicHTTP(ctx, cfg, engine, sqldb, trustedProxies, scepHandler, log, errCh)
 
 	select {
 	case <-ctx.Done():
@@ -188,5 +188,8 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	shutdownServers(shutCtx, localAdmin, adminSrv, tsHTTP, pubSrv)
+	if cfg.dbPath != ":memory:" {
+		_, _ = sqldb.ExecContext(shutCtx, "PRAGMA wal_checkpoint(TRUNCATE);")
+	}
 	return nil
 }

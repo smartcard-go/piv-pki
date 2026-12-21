@@ -17,6 +17,44 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 )
 
+// BackupDestination abstracts where online SQLite backups are stored and pruned
+// (local filesystem by default; extensible to S3/R2/WebDAV/etc.).
+type BackupDestination interface {
+	Save(ctx context.Context, name string, r io.Reader) error
+	Prune(ctx context.Context, keep int) error
+}
+
+// LocalBackupDir stores 0600 backup files in a local directory (0700).
+type LocalBackupDir struct {
+	Dir string
+}
+
+// Save writes r atomically to Dir/name with 0600 permissions.
+func (d LocalBackupDir) Save(_ context.Context, name string, r io.Reader) error {
+	if err := os.MkdirAll(d.Dir, 0o700); err != nil {
+		return fmt.Errorf("ca: backup mkdir: %w", err)
+	}
+	if err := os.Chmod(d.Dir, 0o700); err != nil { //nolint:gosec // directory requires owner execute bit (0700)
+		return fmt.Errorf("ca: chmod backup dir: %w", err)
+	}
+	dest := filepath.Join(d.Dir, filepath.Base(name))
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // operator-configured backup dir
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, r); err != nil {
+		_ = f.Close()
+		_ = os.Remove(dest)
+		return err
+	}
+	return f.Close()
+}
+
+// Prune removes the oldest piv-pki-backup-* files so at most keep remain.
+func (d LocalBackupDir) Prune(_ context.Context, keep int) error {
+	return PruneBackups(d.Dir, keep)
+}
+
 // ExpiringItem describes a certificate or PIV card approaching expiry.
 type ExpiringItem struct {
 	Kind      string `json:"kind"` // "certificate:<kind>" or "card"
