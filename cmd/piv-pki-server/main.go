@@ -138,7 +138,12 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	}
 	var oidcHandler *auth.OIDCHandler
 	if strings.TrimSpace(cfg.oidcIssuer) != "" {
-		oidcHandler, err = initOIDCHandler(ctx, cfg, engine, authMgr, log)
+		var oidcHTTPClient *http.Client
+		if tsInst != nil && isTailnetURL(cfg.oidcIssuer) {
+			oidcHTTPClient = tsInst.httpClient
+			log.InfoContext(ctx, "routing OIDC discovery and token requests over Tailscale tsnet", "issuer", cfg.oidcIssuer)
+		}
+		oidcHandler, err = initOIDCHandler(ctx, cfg, engine, authMgr, oidcHTTPClient, log)
 		if err != nil {
 			return err
 		}

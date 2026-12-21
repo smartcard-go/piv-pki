@@ -94,7 +94,7 @@ func initACMEHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 	return acmeSrv, nil
 }
 
-func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, log *slog.Logger) (*auth.OIDCHandler, error) {
+func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, authMgr auth.Authenticator, oidcHTTPClient *http.Client, log *slog.Logger) (*auth.OIDCHandler, error) {
 	h, err := auth.NewOIDCHandler(ctx, authMgr, &auth.OIDCConfig{
 		IssuerURL:    cfg.oidcIssuer,
 		ClientID:     cfg.oidcClientID,
@@ -106,6 +106,7 @@ func initOIDCHandler(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 		GroupsClaim:  cfg.oidcGroupsClaim,
 		SelfService:  cfg.oidcSelfService,
 		DisplayName:  cfg.oidcDisplayName,
+		HTTPClient:   oidcHTTPClient,
 		OnLogin: func(loginCtx context.Context, subject, role string) {
 			telemetry.RecordAuthEvent(loginCtx, "oidc", "success")
 			engine.Audit(loginCtx, subject, "auth.login_oidc", "session", subject, fmt.Sprintf("role=%s issuer=%s", role, cfg.oidcIssuer))

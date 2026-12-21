@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +19,10 @@ import (
 )
 
 type tsnetInstance struct {
-	ln    net.Listener
-	fqdn  string
-	close func() error
+	ln         net.Listener
+	fqdn       string
+	httpClient *http.Client
+	close      func() error
 }
 
 func (c *serverConfig) resolvedTSNetDir() string {
@@ -88,8 +92,25 @@ func startTSNet(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*tsne
 		return nil, fmt.Errorf("tsnet: listen: %w", err)
 	}
 	return &tsnetInstance{
-		ln:    ln,
-		fqdn:  fqdn,
-		close: tsSrv.Close,
+		ln:         ln,
+		fqdn:       fqdn,
+		httpClient: tsSrv.HTTPClient(),
+		close:      tsSrv.Close,
 	}, nil
+}
+
+func isTailnetURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.HasSuffix(host, ".ts.net") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		cgnat := netip.MustParsePrefix("100.64.0.0/10")
+		return cgnat.Contains(ip.Unmap())
+	}
+	return false
 }
