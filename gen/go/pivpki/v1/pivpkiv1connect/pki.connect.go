@@ -139,6 +139,12 @@ const (
 	// CardServiceListEscrowedKeysProcedure is the procedure name of the CardService's ListEscrowedKeys
 	// RPC.
 	CardServiceListEscrowedKeysProcedure = "/pivpki.v1.CardService/ListEscrowedKeys"
+	// CardServiceSetCardManagementKeyProcedure is the procedure name of the CardService's
+	// SetCardManagementKey RPC.
+	CardServiceSetCardManagementKeyProcedure = "/pivpki.v1.CardService/SetCardManagementKey"
+	// CardServiceGetCardManagementKeyProcedure is the procedure name of the CardService's
+	// GetCardManagementKey RPC.
+	CardServiceGetCardManagementKeyProcedure = "/pivpki.v1.CardService/GetCardManagementKey"
 	// EnrollmentServiceGetEnrollmentProcedure is the procedure name of the EnrollmentService's
 	// GetEnrollment RPC.
 	EnrollmentServiceGetEnrollmentProcedure = "/pivpki.v1.EnrollmentService/GetEnrollment"
@@ -163,6 +169,12 @@ const (
 	// CertificateServiceIssueCSRProcedure is the procedure name of the CertificateService's IssueCSR
 	// RPC.
 	CertificateServiceIssueCSRProcedure = "/pivpki.v1.CertificateService/IssueCSR"
+	// CertificateServiceIssuePKCS12Procedure is the procedure name of the CertificateService's
+	// IssuePKCS12 RPC.
+	CertificateServiceIssuePKCS12Procedure = "/pivpki.v1.CertificateService/IssuePKCS12"
+	// CertificateServiceLintCertificateProcedure is the procedure name of the CertificateService's
+	// LintCertificate RPC.
+	CertificateServiceLintCertificateProcedure = "/pivpki.v1.CertificateService/LintCertificate"
 	// AuditServiceListAuditLogsProcedure is the procedure name of the AuditService's ListAuditLogs RPC.
 	AuditServiceListAuditLogsProcedure = "/pivpki.v1.AuditService/ListAuditLogs"
 	// AuditServiceVerifyAuditChainProcedure is the procedure name of the AuditService's
@@ -1440,6 +1452,20 @@ var (
 			Procedure:  CardServiceListEscrowedKeysProcedure,
 		}
 	})
+	cardServiceSetCardManagementKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("CardService").Methods().ByName("SetCardManagementKey"),
+			Procedure:  CardServiceSetCardManagementKeyProcedure,
+		}
+	})
+	cardServiceGetCardManagementKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("CardService").Methods().ByName("GetCardManagementKey"),
+			Procedure:  CardServiceGetCardManagementKeyProcedure,
+		}
+	})
 )
 
 // CardServiceClient is a client for the pivpki.v1.CardService service.
@@ -1453,6 +1479,8 @@ type CardServiceClient interface {
 	ListEnrollmentTokens(context.Context, *v1.Empty) (*v1.ListEnrollmentTokensResponse, error)
 	RevokeEnrollmentToken(context.Context, *v1.IDRequest) (*v1.Empty, error)
 	ListEscrowedKeys(context.Context, *v1.ListEscrowedKeysRequest) (*v1.ListEscrowedKeysResponse, error)
+	SetCardManagementKey(context.Context, *v1.SetCardManagementKeyRequest) (*v1.Empty, error)
+	GetCardManagementKey(context.Context, *v1.CardUUIDRequest) (*v1.CardManagementKeyResponse, error)
 }
 
 // NewCardServiceClient constructs a client for the pivpki.v1.CardService service. Multiple service
@@ -1472,6 +1500,8 @@ type CardServiceHandler interface {
 	ListEnrollmentTokens(context.Context, *v1.Empty) (*v1.ListEnrollmentTokensResponse, error)
 	RevokeEnrollmentToken(context.Context, *v1.IDRequest) (*v1.Empty, error)
 	ListEscrowedKeys(context.Context, *v1.ListEscrowedKeysRequest) (*v1.ListEscrowedKeysResponse, error)
+	SetCardManagementKey(context.Context, *v1.SetCardManagementKeyRequest) (*v1.Empty, error)
+	GetCardManagementKey(context.Context, *v1.CardUUIDRequest) (*v1.CardManagementKeyResponse, error)
 }
 
 // RegisterCardServiceHandler registers svc as the pivpki.v1.CardService implementation on server.
@@ -1487,6 +1517,8 @@ func RegisterCardServiceHandler(server *connect.Server, svc CardServiceHandler) 
 		connect.Method{Spec: cardServiceListEnrollmentTokensSpec(), Handler: adapter.listEnrollmentTokens},
 		connect.Method{Spec: cardServiceRevokeEnrollmentTokenSpec(), Handler: adapter.revokeEnrollmentToken},
 		connect.Method{Spec: cardServiceListEscrowedKeysSpec(), Handler: adapter.listEscrowedKeys},
+		connect.Method{Spec: cardServiceSetCardManagementKeySpec(), Handler: adapter.setCardManagementKey},
+		connect.Method{Spec: cardServiceGetCardManagementKeySpec(), Handler: adapter.getCardManagementKey},
 	)
 }
 
@@ -1527,6 +1559,14 @@ func (UnimplementedCardServiceHandler) RevokeEnrollmentToken(context.Context, *v
 
 func (UnimplementedCardServiceHandler) ListEscrowedKeys(context.Context, *v1.ListEscrowedKeysRequest) (*v1.ListEscrowedKeysResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CardService.ListEscrowedKeys is not implemented")
+}
+
+func (UnimplementedCardServiceHandler) SetCardManagementKey(context.Context, *v1.SetCardManagementKeyRequest) (*v1.Empty, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CardService.SetCardManagementKey is not implemented")
+}
+
+func (UnimplementedCardServiceHandler) GetCardManagementKey(context.Context, *v1.CardUUIDRequest) (*v1.CardManagementKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CardService.GetCardManagementKey is not implemented")
 }
 
 type cardServiceClient struct {
@@ -1600,6 +1640,22 @@ func (c *cardServiceClient) RevokeEnrollmentToken(ctx context.Context, req *v1.I
 func (c *cardServiceClient) ListEscrowedKeys(ctx context.Context, req *v1.ListEscrowedKeysRequest) (*v1.ListEscrowedKeysResponse, error) {
 	var res v1.ListEscrowedKeysResponse
 	if err := c.client.CallUnary(ctx, cardServiceListEscrowedKeysSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cardServiceClient) SetCardManagementKey(ctx context.Context, req *v1.SetCardManagementKeyRequest) (*v1.Empty, error) {
+	var res v1.Empty
+	if err := c.client.CallUnary(ctx, cardServiceSetCardManagementKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cardServiceClient) GetCardManagementKey(ctx context.Context, req *v1.CardUUIDRequest) (*v1.CardManagementKeyResponse, error) {
+	var res v1.CardManagementKeyResponse
+	if err := c.client.CallUnary(ctx, cardServiceGetCardManagementKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1709,6 +1765,30 @@ func (h cardServiceHandler) listEscrowedKeys(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.ListEscrowedKeys(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cardServiceHandler) setCardManagementKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetCardManagementKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetCardManagementKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cardServiceHandler) getCardManagementKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CardUUIDRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetCardManagementKey(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1914,6 +1994,20 @@ var (
 			Procedure:  CertificateServiceIssueCSRProcedure,
 		}
 	})
+	certificateServiceIssuePKCS12Spec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("CertificateService").Methods().ByName("IssuePKCS12"),
+			Procedure:  CertificateServiceIssuePKCS12Procedure,
+		}
+	})
+	certificateServiceLintCertificateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pivpki_v1_pki_proto.Services().ByName("CertificateService").Methods().ByName("LintCertificate"),
+			Procedure:  CertificateServiceLintCertificateProcedure,
+		}
+	})
 )
 
 // CertificateServiceClient is a client for the pivpki.v1.CertificateService service.
@@ -1922,6 +2016,8 @@ type CertificateServiceClient interface {
 	GetCertificate(context.Context, *v1.SerialRequest) (*v1.Certificate, error)
 	RevokeCertificate(context.Context, *v1.RevokeCertificateRequest) (*v1.Certificate, error)
 	IssueCSR(context.Context, *v1.IssueCSRRequest) (*v1.Certificate, error)
+	IssuePKCS12(context.Context, *v1.IssuePKCS12Request) (*v1.IssuePKCS12Response, error)
+	LintCertificate(context.Context, *v1.SerialRequest) (*v1.LintCertificateResponse, error)
 }
 
 // NewCertificateServiceClient constructs a client for the pivpki.v1.CertificateService service.
@@ -1936,6 +2032,8 @@ type CertificateServiceHandler interface {
 	GetCertificate(context.Context, *v1.SerialRequest) (*v1.Certificate, error)
 	RevokeCertificate(context.Context, *v1.RevokeCertificateRequest) (*v1.Certificate, error)
 	IssueCSR(context.Context, *v1.IssueCSRRequest) (*v1.Certificate, error)
+	IssuePKCS12(context.Context, *v1.IssuePKCS12Request) (*v1.IssuePKCS12Response, error)
+	LintCertificate(context.Context, *v1.SerialRequest) (*v1.LintCertificateResponse, error)
 }
 
 // RegisterCertificateServiceHandler registers svc as the pivpki.v1.CertificateService
@@ -1947,6 +2045,8 @@ func RegisterCertificateServiceHandler(server *connect.Server, svc CertificateSe
 		connect.Method{Spec: certificateServiceGetCertificateSpec(), Handler: adapter.getCertificate},
 		connect.Method{Spec: certificateServiceRevokeCertificateSpec(), Handler: adapter.revokeCertificate},
 		connect.Method{Spec: certificateServiceIssueCSRSpec(), Handler: adapter.issueCSR},
+		connect.Method{Spec: certificateServiceIssuePKCS12Spec(), Handler: adapter.issuePKCS12},
+		connect.Method{Spec: certificateServiceLintCertificateSpec(), Handler: adapter.lintCertificate},
 	)
 }
 
@@ -1967,6 +2067,14 @@ func (UnimplementedCertificateServiceHandler) RevokeCertificate(context.Context,
 
 func (UnimplementedCertificateServiceHandler) IssueCSR(context.Context, *v1.IssueCSRRequest) (*v1.Certificate, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CertificateService.IssueCSR is not implemented")
+}
+
+func (UnimplementedCertificateServiceHandler) IssuePKCS12(context.Context, *v1.IssuePKCS12Request) (*v1.IssuePKCS12Response, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CertificateService.IssuePKCS12 is not implemented")
+}
+
+func (UnimplementedCertificateServiceHandler) LintCertificate(context.Context, *v1.SerialRequest) (*v1.LintCertificateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "pivpki.v1.CertificateService.LintCertificate is not implemented")
 }
 
 type certificateServiceClient struct {
@@ -2000,6 +2108,22 @@ func (c *certificateServiceClient) RevokeCertificate(ctx context.Context, req *v
 func (c *certificateServiceClient) IssueCSR(ctx context.Context, req *v1.IssueCSRRequest) (*v1.Certificate, error) {
 	var res v1.Certificate
 	if err := c.client.CallUnary(ctx, certificateServiceIssueCSRSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *certificateServiceClient) IssuePKCS12(ctx context.Context, req *v1.IssuePKCS12Request) (*v1.IssuePKCS12Response, error) {
+	var res v1.IssuePKCS12Response
+	if err := c.client.CallUnary(ctx, certificateServiceIssuePKCS12Spec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *certificateServiceClient) LintCertificate(ctx context.Context, req *v1.SerialRequest) (*v1.LintCertificateResponse, error) {
+	var res v1.LintCertificateResponse
+	if err := c.client.CallUnary(ctx, certificateServiceLintCertificateSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2049,6 +2173,30 @@ func (h certificateServiceHandler) issueCSR(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.IssueCSR(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h certificateServiceHandler) issuePKCS12(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IssuePKCS12Request
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.IssuePKCS12(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h certificateServiceHandler) lintCertificate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SerialRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.LintCertificate(ctx, &req)
 	if err != nil {
 		return err
 	}

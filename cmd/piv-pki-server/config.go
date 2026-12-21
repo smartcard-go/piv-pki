@@ -60,6 +60,12 @@ type serverConfig struct {
 	alertSlackWebhook  string
 	alertSlackToken    string
 	alertSlackChannel  string
+	alertSMTPHost      string
+	alertSMTPPort      int
+	alertSMTPUser      string
+	alertSMTPPass      string
+	alertSMTPFrom      string
+	alertSMTPTo        string
 	alertWindow        time.Duration
 	tsnetHostname      string
 	tsnetStateDir      string
@@ -89,6 +95,7 @@ var forbiddenSecretKeys = slices.Concat(
 		"alert-webhook-secret", "alert_webhook_secret",
 		"alert-slack-webhook", "alert_slack_webhook",
 		"alert-slack-token", "alert_slack_token",
+		"alert-smtp-password", "alert_smtp_password",
 		"scep-challenge", "scep_challenge",
 	},
 )
@@ -140,6 +147,12 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.alertSlackWebhook, "alert-slack-webhook", "", "Slack Incoming Webhook URL for expiry alerts (or PIV_PKI_ALERT_SLACK_WEBHOOK)")
 	pf.StringVar(&c.alertSlackToken, "alert-slack-token", "", "Slack Bot OAuth token (xoxb-...) for expiry alerts (or PIV_PKI_ALERT_SLACK_TOKEN)")
 	pf.StringVar(&c.alertSlackChannel, "alert-slack-channel", "", "Slack channel ID or name for --alert-slack-token alerts (e.g. #pki-alerts)")
+	pf.StringVar(&c.alertSMTPHost, "alert-smtp-host", "", "SMTP server hostname for email alerts")
+	pf.IntVar(&c.alertSMTPPort, "alert-smtp-port", 587, "SMTP server port")
+	pf.StringVar(&c.alertSMTPUser, "alert-smtp-user", "", "SMTP authentication username")
+	pf.StringVar(&c.alertSMTPPass, "alert-smtp-password", "", "SMTP authentication password (or PIV_PKI_ALERT_SMTP_PASSWORD)")
+	pf.StringVar(&c.alertSMTPFrom, "alert-smtp-from", "", "Sender email address for SMTP alerts")
+	pf.StringVar(&c.alertSMTPTo, "alert-smtp-to", "", "Comma-separated admin recipient emails for SMTP alerts")
 	pf.DurationVar(&c.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
 	pf.StringVar(&c.tsnetHostname, "tsnet-hostname", "", "Tailscale tsnet node hostname (empty = disabled; serves Admin API over Tailscale)")
 	pf.StringVar(&c.tsnetStateDir, "tsnet-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
@@ -205,6 +218,7 @@ func (c *serverConfig) configCmd() *cobra.Command {
 			s.Row("Alert webhook", cmpOr(c.alertWebhook, "(disabled)"))
 			s.Row("Alert Slack webhook", strconv.FormatBool(c.alertSlackWebhook != ""))
 			s.Row("Alert Slack bot", strconv.FormatBool(c.alertSlackToken != "" && c.alertSlackChannel != ""))
+			s.Row("Alert SMTP host", cmpOr(c.alertSMTPHost, "(disabled)"))
 			s.Row("Temporal mode", c.temporalMode)
 			switch c.temporalMode {
 			case "external":
@@ -311,6 +325,14 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 		c.alertSlackToken = os.Getenv("PIV_PKI_ALERT_SLACK_TOKEN")
 	}
 	c.alertSlackChannel = v.GetString("alert-slack-channel")
+	c.alertSMTPHost = v.GetString("alert-smtp-host")
+	c.alertSMTPPort = v.GetInt("alert-smtp-port")
+	c.alertSMTPUser = v.GetString("alert-smtp-user")
+	if c.alertSMTPPass == "" {
+		c.alertSMTPPass = os.Getenv("PIV_PKI_ALERT_SMTP_PASSWORD")
+	}
+	c.alertSMTPFrom = v.GetString("alert-smtp-from")
+	c.alertSMTPTo = v.GetString("alert-smtp-to")
 	c.alertWindow = v.GetDuration("alert-window")
 	c.tsnetHostname = v.GetString("tsnet-hostname")
 	c.tsnetStateDir = v.GetString("tsnet-state-dir")

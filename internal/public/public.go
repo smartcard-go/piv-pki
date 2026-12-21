@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	qrcode "github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/ocsp"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
@@ -34,8 +35,7 @@ type Source interface {
 }
 
 // NewHandler returns an http.Handler serving CRLs, AIA/SIA bundles, CA certs,
-// and OCSP requests. It strips any path prefix from the configured BaseURL so
-// URLs like http://pki.example.com/pki/issuing.crl work out of the box.
+// Apple .mobileconfig profiles, QR codes, and OCSP requests.
 func NewHandler(src Source) http.Handler {
 	ocspSem := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +56,10 @@ func NewHandler(src Source) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if target, ok := strings.CutPrefix(p, "qr/"); ok && target != "" {
+			serveQR(w, r, src, target)
+			return
+		}
 		if p == "ssh/revoked_keys" {
 			if src2, ok := src.(interface {
 				SSHRevokedKeys(ctx context.Context) ([]byte, error)
@@ -74,6 +78,32 @@ func NewHandler(src Source) http.Handler {
 		}
 		servePublicGet(w, r, src, p)
 	})
+}
+
+func serveQR(w http.ResponseWriter, r *http.Request, src Source, target string) {
+	if strings.Contains(target, "..") || len(target) > 128 {
+		http.Error(w, "invalid QR target", http.StatusBadRequest)
+		return
+	}
+	var targetURL string
+	if cfg, err := src.Config(); err == nil && cfg != nil && cfg.BaseURL != "" {
+		targetURL = strings.TrimRight(cfg.BaseURL, "/") + "/" + strings.TrimLeft(target, "/")
+	} else {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		targetURL = scheme + "://" + r.Host + "/" + strings.TrimLeft(target, "/")
+	}
+	png, err := qrcode.Encode(targetURL, qrcode.Medium, 256)
+	if err != nil {
+		http.Error(w, "failed to encode QR code", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(png) //nolint:gosec // G705: PNG QR code bytes with image/png + nosniff
 }
 
 func stripBasePath(src Source, p string) string {

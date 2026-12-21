@@ -311,3 +311,21 @@ func (s *Server) RecoverKey(ctx context.Context, req *v1.RecoverKeyRequest) (*v1
 		PrivateKeyPkcs8Der: privDER,
 	}, nil
 }
+
+func (s *Server) SetCardManagementKey(ctx context.Context, req *v1.SetCardManagementKeyRequest) (*v1.Empty, error) {
+	if err := s.ca.SetCardManagementKey(ctx, req.GetCardUuid(), req.GetKeyHex(), authFromCtx(ctx).subject); err != nil {
+		return nil, toConnectErr(err)
+	}
+	return &v1.Empty{}, nil
+}
+
+func (s *Server) GetCardManagementKey(ctx context.Context, req *v1.CardUUIDRequest) (*v1.CardManagementKeyResponse, error) {
+	keyHex, err := s.ca.GetCardManagementKey(ctx, req.GetCardUuid(), authFromCtx(ctx).subject)
+	if err != nil {
+		return nil, toConnectErr(err)
+	}
+	return &v1.CardManagementKeyResponse{
+		CardUuid: req.GetCardUuid(),
+		KeyHex:   keyHex,
+	}, nil
+}

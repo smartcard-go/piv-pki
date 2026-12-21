@@ -1,10 +1,12 @@
 // Package scep implements an RFC 8894 Simple Certificate Enrollment Protocol
-// (SCEP) HTTP endpoint (/scep) supporting GetCACaps, GetCACert, and
-// challenge-password authenticated PKIOperation enrollment.
+// (SCEP) HTTP endpoint (/scep) powered by github.com/smallstep/scep, supporting
+// GetCACaps, GetCACert, and challenge-password authenticated PKIOperation
+// (both full CMS PKIMessage envelopes and direct PKCS#10 CSRs).
 package scep
 
 import (
 	"context"
+	"crypto"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/asn1"
@@ -15,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 
+	smallstepscep "github.com/smallstep/scep"
 	"github.com/smartcard-go/cms"
 
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
@@ -33,6 +36,8 @@ type Options struct {
 	ChallengePassword string // required challengePassword attribute in PKCS#10 CSR
 	ValidityDays      int    // default 90
 	CertKind          string // default "tls-client"
+	RACert            *x509.Certificate
+	RAKey             crypto.PrivateKey
 }
 
 // Handler serves RFC 8894 SCEP operations at /scep.
@@ -41,6 +46,8 @@ type Handler struct {
 	challenge    string
 	validityDays int32
 	certKind     string
+	raCert       *x509.Certificate
+	raKey        crypto.PrivateKey
 }
 
 // NewHandler constructs a SCEP HTTP handler.
@@ -58,6 +65,8 @@ func NewHandler(caEngine CA, opts Options) *Handler {
 		challenge:    opts.ChallengePassword,
 		validityDays: int32(days),
 		certKind:     kind,
+		raCert:       opts.RACert,
+		raKey:        opts.RAKey,
 	}
 }
 
@@ -101,23 +110,19 @@ func (h *Handler) handlePKIOperation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SCEP enrollment requires --scep-challenge to be configured", http.StatusForbidden)
 		return
 	}
-	var raw []byte
-	var err error
-	switch r.Method {
-	case http.MethodPost:
-		raw, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	case http.MethodGet:
-		msg := r.URL.Query().Get("message")
-		raw, err = base64.StdEncoding.DecodeString(msg)
-	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+	raw, err := readSCEPBody(r)
 	if err != nil || len(raw) == 0 {
 		http.Error(w, "invalid SCEP PKIOperation payload", http.StatusBadRequest)
 		return
 	}
 
+	// Attempt full RFC 8894 CMS PKIMessage first via github.com/smallstep/scep.
+	if msg, pErr := smallstepscep.ParsePKIMessage(raw); pErr == nil {
+		h.handleCMSPKIMessage(w, r, msg)
+		return
+	}
+
+	// Fallback: direct PKCS#10 CSR (DER or PEM) with challengePassword attribute.
 	csr, err := parseCSRFromPayload(raw)
 	if err != nil {
 		http.Error(w, "invalid CSR: "+err.Error(), http.StatusBadRequest)
@@ -128,21 +133,9 @@ func (h *Handler) handlePKIOperation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid SCEP challengePassword", http.StatusUnauthorized)
 		return
 	}
-
-	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr.Raw})
-	issued, err := h.ca.IssueCSR(r.Context(), string(csrPEM), h.certKind, h.validityDays, "scep")
+	cert, err := h.issueCert(r.Context(), csr)
 	if err != nil {
 		http.Error(w, "certificate issuance failed: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	blk, _ := pem.Decode([]byte(issued.CertPem))
-	if blk == nil {
-		http.Error(w, "internal error encoding certificate", http.StatusInternalServerError)
-		return
-	}
-	cert, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		http.Error(w, "internal error parsing certificate", http.StatusInternalServerError)
 		return
 	}
 	p7, err := cms.CertificatesOnly(cert)
@@ -152,6 +145,66 @@ func (h *Handler) handlePKIOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-pki-message")
 	_, _ = w.Write(p7)
+}
+
+func (h *Handler) handleCMSPKIMessage(w http.ResponseWriter, r *http.Request, msg *smallstepscep.PKIMessage) {
+	if h.raCert == nil || h.raKey == nil {
+		http.Error(w, "CMS SCEP envelope requires RA cert and key", http.StatusNotImplemented)
+		return
+	}
+	if err := msg.DecryptPKIEnvelope(h.raCert, h.raKey); err != nil {
+		http.Error(w, "decrypt SCEP envelope: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if msg.CSRReqMessage == nil || msg.CSR == nil {
+		http.Error(w, "SCEP message missing CSR", http.StatusBadRequest)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(msg.ChallengePassword), []byte(h.challenge)) != 1 {
+		if failResp, fErr := msg.Fail(h.raCert, h.raKey, smallstepscep.BadRequest); fErr == nil {
+			w.Header().Set("Content-Type", "application/x-pki-message")
+			_, _ = w.Write(failResp.Raw)
+			return
+		}
+		http.Error(w, "invalid SCEP challengePassword", http.StatusUnauthorized)
+		return
+	}
+	cert, err := h.issueCert(r.Context(), msg.CSR)
+	if err != nil {
+		http.Error(w, "certificate issuance failed: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	resp, err := msg.Success(h.raCert, h.raKey, cert)
+	if err != nil {
+		http.Error(w, "build SCEP CertRep: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-pki-message")
+	_, _ = w.Write(resp.Raw)
+}
+
+func (h *Handler) issueCert(ctx context.Context, csr *x509.CertificateRequest) (*x509.Certificate, error) {
+	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr.Raw})
+	issued, err := h.ca.IssueCSR(ctx, string(csrPEM), h.certKind, h.validityDays, "scep")
+	if err != nil {
+		return nil, err
+	}
+	blk, _ := pem.Decode([]byte(issued.CertPem))
+	if blk == nil {
+		return nil, errors.New("empty certificate PEM")
+	}
+	return x509.ParseCertificate(blk.Bytes)
+}
+
+func readSCEPBody(r *http.Request) ([]byte, error) {
+	switch r.Method {
+	case http.MethodPost:
+		return io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	case http.MethodGet:
+		return base64.StdEncoding.DecodeString(r.URL.Query().Get("message"))
+	default:
+		return nil, errors.New("method not allowed")
+	}
 }
 
 func parseCSRFromPayload(raw []byte) (*x509.CertificateRequest, error) {

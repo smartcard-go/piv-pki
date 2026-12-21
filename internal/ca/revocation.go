@@ -360,8 +360,17 @@ func (e *Engine) IssueCSR(ctx context.Context, csrPEM, kind string, validityDays
 	case "smime":
 		tmpl.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment
 		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection}
+	case "code-signing":
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageContentCommitment
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}
+	case "vpn-client":
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageIPSECUser}
+	case "k8s-node":
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 	default:
-		return sqlcgen.Certificate{}, fmt.Errorf("ca: unsupported CSR kind %q (want tls-server, tls-client, or smime)", kind)
+		return sqlcgen.Certificate{}, fmt.Errorf("ca: unsupported CSR kind %q", kind)
 	}
 	cert, err := pki.SignCertificate(tmpl, iss.cert, csr.PublicKey, iss.signer)
 	if err != nil {

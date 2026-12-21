@@ -39,13 +39,13 @@ func TestTPMUnsealValidation(t *testing.T) {
 
 func TestTPMKeyBlobValidation(t *testing.T) {
 	if IsTPMKeyBlob([]byte("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
-		t.Fatal("PEM should not be detected as TPM key blob")
+		t.Fatal("PKCS#8 PEM should not be detected as TSS2 key")
 	}
-	if !IsTPMKeyBlob([]byte(`{"type":"tpm2-ecdsa-key","version":1}`)) {
-		t.Fatal("expected TPM key blob detection")
+	if !IsTPMKeyBlob([]byte("-----BEGIN TSS2 PRIVATE KEY-----\nAAAA\n-----END TSS2 PRIVATE KEY-----")) {
+		t.Fatal("expected TSS2 PRIVATE KEY PEM detection")
 	}
-	if _, err := LoadTPMKey("", []byte(`{"type":"wrong","version":1}`)); err == nil {
-		t.Fatal("expected error for wrong TPM key blob type")
+	if _, err := LoadTPMKey("", []byte("not-a-tss2-pem")); err == nil {
+		t.Fatal("expected error for invalid TSS2 PEM")
 	}
 	if _, _, err := GenerateTPMKeyTransport(nil, "", nil); err == nil {
 		t.Fatal("expected error for nil transport")

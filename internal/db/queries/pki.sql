@@ -78,6 +78,9 @@ WHERE card_uuid = ?;
 -- name: UpdateCardStatus :exec
 UPDATE cards SET status = ?, updated_at = ? WHERE card_uuid = ?;
 
+-- name: UpdateCardMgmtKey :exec
+UPDATE cards SET mgmt_key_enc = ?, updated_at = ? WHERE card_uuid = ?;
+
 -- name: DeleteCard :exec
 DELETE FROM cards WHERE card_uuid = ?;
 

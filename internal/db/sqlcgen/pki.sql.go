@@ -249,7 +249,7 @@ func (q *Queries) GetAuthority(ctx context.Context, name string) (Authority, err
 }
 
 const getCard = `-- name: GetCard :one
-SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at FROM cards WHERE card_uuid = ?
+SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at, mgmt_key_enc FROM cards WHERE card_uuid = ?
 `
 
 func (q *Queries) GetCard(ctx context.Context, cardUuid string) (Card, error) {
@@ -269,6 +269,7 @@ func (q *Queries) GetCard(ctx context.Context, cardUuid string) (Card, error) {
 		&i.SecurityObjectDer,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MgmtKeyEnc,
 	)
 	return i, err
 }
@@ -1369,7 +1370,7 @@ func (q *Queries) ListCardholders(ctx context.Context) ([]Cardholder, error) {
 }
 
 const listCards = `-- name: ListCards :many
-SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at FROM cards ORDER BY created_at DESC
+SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at, mgmt_key_enc FROM cards ORDER BY created_at DESC
 `
 
 func (q *Queries) ListCards(ctx context.Context) ([]Card, error) {
@@ -1395,6 +1396,7 @@ func (q *Queries) ListCards(ctx context.Context) ([]Card, error) {
 			&i.SecurityObjectDer,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MgmtKeyEnc,
 		); err != nil {
 			return nil, err
 		}
@@ -1410,7 +1412,7 @@ func (q *Queries) ListCards(ctx context.Context) ([]Card, error) {
 }
 
 const listCardsByCardholder = `-- name: ListCardsByCardholder :many
-SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at FROM cards WHERE cardholder_id = ? ORDER BY created_at DESC
+SELECT card_uuid, cardholder_id, fascn_hex, label, status, issued_at, expires_at, max_object_size, chuid_der, cvc_der, security_object_der, created_at, updated_at, mgmt_key_enc FROM cards WHERE cardholder_id = ? ORDER BY created_at DESC
 `
 
 func (q *Queries) ListCardsByCardholder(ctx context.Context, cardholderID string) ([]Card, error) {
@@ -1436,6 +1438,7 @@ func (q *Queries) ListCardsByCardholder(ctx context.Context, cardholderID string
 			&i.SecurityObjectDer,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MgmtKeyEnc,
 		); err != nil {
 			return nil, err
 		}
@@ -2236,6 +2239,21 @@ func (q *Queries) UpdateCardActivated(ctx context.Context, arg UpdateCardActivat
 		arg.UpdatedAt,
 		arg.CardUuid,
 	)
+	return err
+}
+
+const updateCardMgmtKey = `-- name: UpdateCardMgmtKey :exec
+UPDATE cards SET mgmt_key_enc = ?, updated_at = ? WHERE card_uuid = ?
+`
+
+type UpdateCardMgmtKeyParams struct {
+	MgmtKeyEnc []byte `json:"mgmt_key_enc"`
+	UpdatedAt  string `json:"updated_at"`
+	CardUuid   string `json:"card_uuid"`
+}
+
+func (q *Queries) UpdateCardMgmtKey(ctx context.Context, arg UpdateCardMgmtKeyParams) error {
+	_, err := q.db.ExecContext(ctx, updateCardMgmtKey, arg.MgmtKeyEnc, arg.UpdatedAt, arg.CardUuid)
 	return err
 }
 

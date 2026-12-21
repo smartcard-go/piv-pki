@@ -114,6 +114,7 @@ type Querier interface {
 	UpdateAuthorityCRLNumber(ctx context.Context, arg UpdateAuthorityCRLNumberParams) error
 	UpdateAuthorityCert(ctx context.Context, arg UpdateAuthorityCertParams) error
 	UpdateCardActivated(ctx context.Context, arg UpdateCardActivatedParams) error
+	UpdateCardMgmtKey(ctx context.Context, arg UpdateCardMgmtKeyParams) error
 	UpdateCardStatus(ctx context.Context, arg UpdateCardStatusParams) error
 	UpdateCardholder(ctx context.Context, arg UpdateCardholderParams) error
 	UpdateCardholderFacial(ctx context.Context, arg UpdateCardholderFacialParams) error

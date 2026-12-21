@@ -111,6 +111,7 @@ type Card struct {
 	SecurityObjectDer []byte         `json:"security_object_der"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	MgmtKeyEnc        []byte         `json:"mgmt_key_enc"`
 }
 
 type Cardholder struct {

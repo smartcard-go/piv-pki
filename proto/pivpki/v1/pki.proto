@@ -327,6 +327,18 @@ service CardService {
   rpc ListEnrollmentTokens(Empty) returns (ListEnrollmentTokensResponse);
   rpc RevokeEnrollmentToken(IDRequest) returns (Empty);
   rpc ListEscrowedKeys(ListEscrowedKeysRequest) returns (ListEscrowedKeysResponse);
+  rpc SetCardManagementKey(SetCardManagementKeyRequest) returns (Empty);
+  rpc GetCardManagementKey(CardUUIDRequest) returns (CardManagementKeyResponse);
+}
+
+message SetCardManagementKeyRequest {
+  string card_uuid = 1 [(buf.validate.field).string.min_len = 1];
+  string key_hex = 2 [(buf.validate.field).string.min_len = 32]; // 16/24/32-byte AES or 3DES management key hex
+}
+
+message CardManagementKeyResponse {
+  string card_uuid = 1;
+  string key_hex = 2;
 }
 
 message CardUUIDRequest {
@@ -523,6 +535,8 @@ service CertificateService {
   rpc GetCertificate(SerialRequest) returns (Certificate);
   rpc RevokeCertificate(RevokeCertificateRequest) returns (Certificate);
   rpc IssueCSR(IssueCSRRequest) returns (Certificate);
+  rpc IssuePKCS12(IssuePKCS12Request) returns (IssuePKCS12Response);
+  rpc LintCertificate(SerialRequest) returns (LintCertificateResponse);
 }
 
 message SerialRequest {
@@ -562,8 +576,36 @@ message RevokeCertificateRequest {
 
 message IssueCSRRequest {
   string csr_pem = 1 [(buf.validate.field).string.min_len = 1];
-  string kind = 2 [(buf.validate.field).string = {in: ["tls-server", "tls-client", "smime"]}]; // "tls-server", "tls-client", "smime"
+  string kind = 2 [(buf.validate.field).string = {in: ["tls-server", "tls-client", "smime", "code-signing", "vpn-client", "k8s-node"]}];
   int32 validity_days = 3 [(buf.validate.field).int32 = {gte: 0, lte: 3650}];
+}
+
+message IssuePKCS12Request {
+  string common_name = 1 [(buf.validate.field).string.min_len = 1];
+  string email = 2;
+  repeated string dns_names = 3;
+  string kind = 4 [(buf.validate.field).string = {in: ["tls-server", "tls-client", "smime", "code-signing", "vpn-client", "k8s-node"]}];
+  int32 validity_days = 5 [(buf.validate.field).int32 = {gte: 0, lte: 3650}];
+  string passphrase = 6 [(buf.validate.field).string.min_len = 8];
+}
+
+message IssuePKCS12Response {
+  Certificate certificate = 1;
+  bytes p12_der = 2;
+  string filename = 3;
+}
+
+message LintFinding {
+  string name = 1;
+  string status = 2;
+  string detail = 3;
+}
+
+message LintCertificateResponse {
+  string serial = 1;
+  int32 error_count = 2;
+  int32 warn_count = 3;
+  repeated LintFinding findings = 4;
 }
 
 // ---------------------------------------------------------------------------

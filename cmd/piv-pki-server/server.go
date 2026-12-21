@@ -278,6 +278,20 @@ func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
 		}
 		list = append(list, sb)
 	}
+	if strings.TrimSpace(cfg.alertSMTPHost) != "" {
+		em, err := notify.NewEmail(notify.EmailConfig{
+			Host:     cfg.alertSMTPHost,
+			Port:     cfg.alertSMTPPort,
+			Username: cfg.alertSMTPUser,
+			Password: cfg.alertSMTPPass,
+			From:     cfg.alertSMTPFrom,
+			To:       splitCSV(cfg.alertSMTPTo),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("init SMTP email notifier: %w", err)
+		}
+		list = append(list, em)
+	}
 	return notify.Multi(list...), nil
 }
 

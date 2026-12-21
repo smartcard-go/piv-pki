@@ -1,92 +1,90 @@
 # piv-pki
 
-A personal/homelab **PIV Certification Authority (CA)** implementing NIST SP 800-73-5 and FIPS 201-3 (both `piv` and `piv-i` profiles).
+A personal and homelab **PIV Certification Authority** implementing **FIPS 201-3**, **NIST SP 800-73-5**, and **NIST SP 800-78-5** in pure Go (`CGO_ENABLED=0`).
 
-Pure Go (`CGO_ENABLED=0`), backed by embedded SQLite (`modernc.org/sqlite`), `sqlc`, `goose` auto-migrations, ConnectRPC v2, and an embedded SvelteKit 2 / Svelte 5 web UI.
+`piv-pki` ships as two binaries:
 
-## Architecture
-
-Two binaries keep smart-card hardware access on your workstation while the CA runs headless in a VM or container:
-
-| Binary | Role | PC/SC needed? |
-| --- | --- | --- |
-| `piv-pki-server` | CA daemon: ConnectRPC v2 API + embedded web UI (`--listen`), plain-HTTP CRL/delta-CRL/AIA/OCSP endpoint (`--public-listen`), and background maintenance scheduler | No |
-| `piv-pki` | Client CLI: talks to local smart-card readers via PC/SC and `piv-pki-server` over ConnectRPC (also retains offline/local directory mode and air-gapped `root` helpers) | Yes |
+- **`piv-pki-server`** — Headless CA server with ConnectRPC v2 API, embedded SvelteKit web UI, SQLite storage, embedded/external Temporal durable workflows, plain-HTTP CRL/AIA/OCSP/QR/Apple `.mobileconfig` distribution, ACME, EST, SCEP, and an OpenSSH CA.
+- **`piv-pki`** — Client CLI for talking to physical PIV smartcards over PC/SC (enrolling cards, verifying on-card chains & Security Objects, recovering escrowed `9D` keys, signing SSH keys, installing trust roots, and authenticating via browser/OIDC).
 
 ## Features
 
-- **Hierarchy:** Online Root + Issuing + Content Signing + delegated OCSP responder, or offline air-gapped Root CA (`piv-pki root init` / `piv-pki root sign-csr`).
-- **Encryption at rest & memory hardening:** CA and escrowed private keys encrypted with PBES2 PKCS#8 (PBKDF2-HMAC-SHA-256 + AES-256-CBC); unlocked CA passphrase sealed in a `memguard` encrypted memory enclave.
-- **Full PIV enrollment:** `9A`, `9C`, `9D`, `9E` slots, signed `CHUID`, `CCC`, `Discovery`, `PrintedInformation`, `FacialImage` (JPEG 2000 CBEFF-signed), optional `Fingerprints` (INCITS 378 CBEFF-signed), optional Secure Messaging CVC (SP 800-73-5), and signed `SecurityObject` (`EF.SO`).
-- **9D key escrow & recovery:** Optional server-side generation and PBES2-wrapped escrow of `9D` key-management keys with audited `piv-pki recover`.
-- **Revocation:** Full and delta CRLs (`/<ca>.crl`, `/<ca>-delta.crl`), auto-rotating delegated OCSP responder (`/ocsp`, GET & POST), AIA/SIA `.p7c` bundles.
-- **General-purpose CSR signing:** Issue `tls-server`, `tls-client`, and `smime` certificates from the Issuing CA.
-- **ConnectRPC v2 & security:** `protovalidate` request validation, `grpchealth/v2`, opt-in `grpcreflect/v2` (`--reflect`), `otelconnect` telemetry, per-IP rate limiting on auth/enrollment (`golang.org/x/time/rate`), Argon2id admin passwords (with legacy scrypt verification), `HttpOnly` session cookies, Bearer API tokens (`pivpki_...`), optional PIV `9A` mTLS, Go stdlib `http.CrossOriginProtection` CSRF guard, opt-in CORS (`--cors-origins` via `connectrpc.com/cors`), cleartext HTTP/2 (`h2c`), and YAML/TOML/JSON config file support via `clikit/config`.
-- **Durable workflows (Temporal):** Supports both an **embedded** in-process SQLite Temporal server (`--temporal-mode=embedded`, default, `CGO_ENABLED=0`) and an **external** Temporal cluster (`--temporal-mode=external --temporal-address=...` with optional mTLS), plus `--temporal-mode=off` to fall back to the lightweight in-process ticker. Runs periodic maintenance (`piv-pki-maintain`), CRL regeneration, and OCSP rotation with exponential-backoff retries.
-- **Audit log:** Append-only SQLite log of CA initialization, issuance, enrollment, recovery, and revocation.
+- **Full PIV & PIV-I Hierarchy**: Root CA (online or offline air-gapped with CSR export & `ImportIssuingCert`), Issuing CA(s), dedicated Content Signer, and delegated OCSP Responder.
+- **Post-Quantum Ready (Go 1.27.5)**:
+  - TLS 1.3 with `X25519MLKEM768` preferred and `godebug tlskex=no256ecc` in `go.mod`.
+  - ECC P-384 default authorities plus **ML-DSA-44 / ML-DSA-65 / ML-DSA-87** CA and ACME leaf certificates.
+  - OpenSSH CA supporting P-384 and OpenSSH 10.6+ post-quantum composite `ssh-mldsa44-ed25519` keys.
+- **PIV Card Enrollment & Objects**: Generates keys on-card (`9A`, `9C`, `9D`, `9E`), optional server-side `9D` key escrow & recovery, per-card AES-256 management key escrow, and CMS-signed **CHUID** (FASC-N + GUID), **CCC**, **Discovery**, **Printed Information**, **Facial Image** (JPEG 2000 CBEFF), **Fingerprints** (CBEFF), **CVC**, and **Security Object**.
+- **Enrollment & Distribution Protocols**:
+  - **Public HTTP (`--public-listen :8080`)**: `/<ca>.crl`, `/<ca>-delta.crl`, `/<ca>.p7c`, `/<ca>-issued.p7c`, `/<ca>.cer`, `/<ca>.pem`, `/<ca>.mobileconfig` (Apple macOS/iOS profile), `/qr/<path>` (scannable PNG QR codes), `/ocsp` (RFC 6960), `/ssh/revoked_keys`, and optional `/scep`.
+  - **ACME (`--acme`)**: RFC 8555 ACME server with EAB credentials and domain allowlists.
+  - **EST (`--est`)**: RFC 7030 `/.well-known/est/` (`cacerts`, `simpleenroll`, `simplereenroll`).
+  - **SCEP (`--scep`)**: RFC 8894 `/scep` powered by `smallstep/scep`.
+  - **Templates, PKCS#12 & Linting**: `tls-server`, `tls-client`, `smime`, `code-signing`, `vpn-client`, `k8s-node` templates; modern AES-256-CBC/SHA-256 `.p12` export (`go-pkcs12`); and RFC 5280 certificate linting (`zlint/v3`).
+- **Authentication & Access Control**:
+  - Admin password (Argon2id), **Passkeys (WebAuthn/FIDO2)**, **OpenID Connect (OIDC)** with PKCE S256 + group/email role mapping + Cardholder Self-Service Portal, and mTLS.
+  - **CLI Login**: `piv-pki login` (opens browser via `pkg/browser`, stores revocable API token in OS keyring with `0600` fallback) and `piv-pki login --oidc` (native OIDC PKCE + `refresh_token` auto-refresh + server-side JWKS JWT bearer verification).
+  - **Tailscale `tsnet` + `tsidp`**: Built-in `--tsnet-hostname` serves the Admin UI/API over automatic Tailscale HTTPS and routes `.ts.net` OIDC issuers (such as `tailscale/tsidp`) over `tsnet`.
+- **Key Protection & Security**:
+  - CA keys encrypted at rest with PBES2 (PBKDF2-HMAC-SHA-256 + AES-256-CBC); unlocked passphrase sealed in a `memguard` encrypted memory enclave.
+  - **TPM 2.0**: Pure-Go `piv-pki-server tpm seal` for unattended boot unlock (`--tpm-passphrase-blob`) and standard `TSS2 PRIVATE KEY` PEM hardware-backed ECDSA signing (`go-tpm-keyfiles`).
+  - Tamper-evident **SHA-256 hash-chained Audit Log** with one-click integrity verification in the Web UI and daily automated verification on Temporal.
+  - Strict hash-based CSP (no `'unsafe-inline'` in `script-src`), Go stdlib CSRF protection, `--trusted-proxies`, and per-IP rate limiting.
+- **Durable Operations & Observability**:
+  - **Temporal Workflows** (embedded SQLite or external cluster) with reboot-durable schedules (`piv-pki-maintain`, `piv-pki-backup`, `piv-pki-alerts`, `piv-pki-audit-verify`) and retryable `NotifyWorkflow`.
+  - **Notifications**: Composable `Notifier` supporting **Slack** (Incoming Webhooks & Bot API via `slack-go/slack`), **SMTP Email** (`wneessen/go-mail`), and **HMAC-SHA256 signed JSON webhooks** (`ntfy`/Discord/custom). Test anytime with `piv-pki notify test` or Settings UI.
+  - **OpenTelemetry OTLP**: Traces and metrics (`--otel-endpoint`).
 
-## Quick start
+## Quick Start
 
-### 1. Start the server
+### Docker Compose (with `tailscale/tsidp`)
+
+See [contrib/compose.yaml](contrib/compose.yaml) for a ready-to-run stack pairing `ghcr.io/smartcard-go/piv-pki:latest` (over `tsnet`) with `tailscale/tsidp`.
+
+### Running `piv-pki-server` directly
 
 ```bash
 piv-pki-server \
-  --db ./piv-pki.db \
-  --listen :8443 \
-  --public-listen :8080
+  --db /var/lib/piv-pki/piv-pki.db \
+  --listen 127.0.0.1:8443 \
+  --public-listen :8080 \
+  --backup-dir /var/lib/piv-pki/backups \
+  --acme --est
 ```
 
-For unattended restarts, provide `PIV_PKI_PASSPHRASE` or `--passphrase-file /path/to/passphrase`.
-For TLS, pass `--tls-cert` and `--tls-key` (or run behind a reverse proxy).
-
-Open `http://localhost:8443` (or your TLS URL), set the initial admin password, and run the **Initialize PKI** wizard.
-
-### 2. Enroll a PIV card
-
-1. In the web UI, create a **Cardholder** (optionally upload a portrait photo).
-2. Under **PIV Cards**, allocate a card and open its detail page.
-3. Click **Create One-Time Token** to generate a short-lived ticket command:
+### Authenticating and enrolling a PIV card
 
 ```bash
-piv-pki enroll --server https://pki.example.com --token enroll_...
+# Authenticate CLI (browser password / Passkey / OIDC -> OS keyring)
+piv-pki --server https://piv-pki.<your-tailnet>.ts.net login
+
+# Or native OIDC with access + refresh tokens
+piv-pki --server https://piv-pki.<your-tailnet>.ts.net login --oidc
+
+# Initialize a PIV-I CA
+piv-pki init --profile piv-i --organization "Home PKI" --base-url http://pki.home.arpa:8080
+
+# Enroll a physical PIV card with an enrollment token from the Web UI
+piv-pki enroll --token <enrollment-token>
+
+# Verify the enrolled card's certs, CHUID signature, Security Object, and revocation status
+piv-pki verify
 ```
 
-The CLI generates keys on the card, sends only the public keys (SPKI) to `piv-pki-server`, writes the signed certificates and PIV data objects, reads them back to obtain a signed `SecurityObject` (`EF.SO`), and marks the card active.
-
-### 3. Offline Root CA (optional)
+### Sealing the CA passphrase to a TPM 2.0
 
 ```bash
-# On an air-gapped machine:
-piv-pki root init --org "Homelab" --out-cert root.pem --out-key root.key.pem
-
-# Paste root.pem into the Initialize PKI wizard to receive issuing.csr.pem, then sign it:
-piv-pki root sign-csr --root-cert root.pem --root-key root.key.pem --csr issuing.csr.pem --out issuing.pem
+piv-pki-server tpm seal --out /etc/piv-pki/passphrase.tpm
+piv-pki-server --db /var/lib/piv-pki/piv-pki.db --tpm-passphrase-blob /etc/piv-pki/passphrase.tpm
 ```
 
-## Public PKI endpoints (`--public-listen`)
-
-Relying parties fetch revocation and AIA data over plain HTTP (as required by RFC 5280):
-
-- `GET /<ca>.crl` — latest full DER CRL
-- `GET /<ca>-delta.crl` — latest delta DER CRL
-- `GET /<ca>.p7c` — AIA PKCS#7 certs-only bundle
-- `GET /<ca>-issued.p7c` — SIA PKCS#7 certs-only bundle
-- `GET /<ca>.cer` / `GET /<ca>.pem` — CA certificate
-- `GET|POST /ocsp` — RFC 6960 OCSP responder
-
-## Building from source
-
-Pre-built static web assets live in `web/build` so `go build` / `go install` work without Node.js:
+## Development
 
 ```bash
-make build
-```
-
-To regenerate `sqlc` / `buf` bindings or rebuild the SvelteKit UI after edits:
-
-```bash
-make generate
-make web
+make codegen   # Regenerate sqlc + ConnectRPC Go & TypeScript bindings
+make web       # Build embedded SvelteKit SPA (npm --prefix web ci && build)
+make build     # Build CGO_ENABLED=0 piv-pki and piv-pki-server binaries
+go test -race ./...
 ```
 
 ## License
