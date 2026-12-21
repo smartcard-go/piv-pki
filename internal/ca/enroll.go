@@ -243,12 +243,15 @@ func (e *Engine) SubmitPublicKeys(ctx context.Context, secret string, keys []Slo
 		return nil, err
 	}
 
-	// Supersede any existing active certificates for this card on re-enrollment.
+	// Supersede any existing active certificates for this card on re-enrollment
+	// and immediately publish updated CRLs so superseded certs are revoked.
 	_ = e.q.RevokeCertificatesByCard(ctx, sqlcgen.RevokeCertificatesByCardParams{
 		RevokedAt:        sql.NullString{String: now.Format(time.RFC3339), Valid: true},
 		RevocationReason: sql.NullInt64{Int64: int64(pki.ReasonSuperseded), Valid: true},
 		CardUuid:         card.CardUuid,
 	})
+	_ = e.buildCRLLocked(ctx, issuer, true, now)
+	_ = e.buildCRLLocked(ctx, issuer, false, now)
 
 	bySlot, err := indexSlotKeys(keys)
 	if err != nil {
@@ -531,6 +534,9 @@ func (e *Engine) CompleteEnrollment(ctx context.Context, secret string, objects 
 	tok, err := e.lookupEnrollmentToken(ctx, secret)
 	if err != nil {
 		return nil, sqlcgen.Card{}, err
+	}
+	if !tok.IssuedAt.Valid {
+		return nil, sqlcgen.Card{}, ErrInvalidToken
 	}
 
 	e.mu.Lock()

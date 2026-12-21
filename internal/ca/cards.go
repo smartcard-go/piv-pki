@@ -158,8 +158,23 @@ func (e *Engine) RevokeCard(ctx context.Context, cardUUID string, reason int32, 
 	return nil
 }
 
-// DeleteCard deletes a card record.
+// DeleteCard revokes any remaining active certificates for the card, updates
+// CRLs, and then deletes the card record.
 func (e *Engine) DeleteCard(ctx context.Context, cardUUID, actor string) error {
+	now := e.now()
+	nowStr := now.Format(time.RFC3339)
+	if err := e.q.RevokeCertificatesByCard(ctx, sqlcgen.RevokeCertificatesByCardParams{
+		RevokedAt:        sql.NullString{String: nowStr, Valid: true},
+		RevocationReason: sql.NullInt64{Int64: int64(pki.ReasonCessationOfOperation), Valid: true},
+		CardUuid:         cardUUID,
+	}); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if e.unlocked {
+		_ = e.regenerateAllCRLsLocked(ctx, now)
+	}
+	e.mu.Unlock()
 	if err := e.q.DeleteCard(ctx, cardUUID); err != nil {
 		return err
 	}

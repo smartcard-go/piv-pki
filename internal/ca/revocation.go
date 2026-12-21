@@ -3,6 +3,10 @@ package ca
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
@@ -302,6 +306,9 @@ func (e *Engine) IssueCSR(ctx context.Context, csrPEM, kind string, validityDays
 	if err := csr.CheckSignature(); err != nil {
 		return sqlcgen.Certificate{}, fmt.Errorf("ca: invalid CSR signature: %w", err)
 	}
+	if err := validatePublicKeyStrength(csr.PublicKey); err != nil {
+		return sqlcgen.Certificate{}, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.requireUnlockedLocked(); err != nil {
@@ -316,10 +323,17 @@ func (e *Engine) IssueCSR(ctx context.Context, csrPEM, kind string, validityDays
 	if days <= 0 {
 		days = 397
 	}
+	if days > 3650 {
+		return sqlcgen.Certificate{}, errors.New("ca: validity_days exceeds maximum allowed (3650 days)")
+	}
+	notAfter := now.AddDate(0, 0, days)
+	if notAfter.After(iss.cert.NotAfter) {
+		notAfter = iss.cert.NotAfter
+	}
 	tmpl := &x509.Certificate{
 		Subject:               csr.Subject,
 		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.AddDate(0, 0, days),
+		NotAfter:              notAfter,
 		BasicConstraintsValid: true,
 		DNSNames:              csr.DNSNames,
 		IPAddresses:           csr.IPAddresses,
@@ -359,6 +373,25 @@ func (e *Engine) IssueCSR(ctx context.Context, csrPEM, kind string, validityDays
 	serial := pki.SerialHex(cert.SerialNumber)
 	e.auditLocked(ctx, actor, "cert.issue_csr", "certificate", serial, "kind="+kind)
 	return e.q.GetCertificate(ctx, serial)
+}
+
+func validatePublicKeyStrength(pub any) error {
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		if k.N.BitLen() < 2048 {
+			return fmt.Errorf("ca: RSA key size %d bits is below minimum 2048 bits", k.N.BitLen())
+		}
+		return nil
+	case *ecdsa.PublicKey:
+		if k.Curve.Params().BitSize < 256 {
+			return fmt.Errorf("ca: ECDSA curve %s is below minimum 256 bits", k.Curve.Params().Name)
+		}
+		return nil
+	case ed25519.PublicKey, *mldsa.PublicKey:
+		return nil
+	default:
+		return fmt.Errorf("ca: unsupported public key type %T", pub)
+	}
 }
 
 // PublicBasePath returns the URL path prefix (ending in "/") for public PKI endpoints.

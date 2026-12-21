@@ -131,8 +131,8 @@ func TestSSHCAUserAndPQCHostCerts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSHRevokedKeys: %v", err)
 	}
-	if !strings.Contains(string(krl), certRow.CertAuthorized) {
-		t.Fatal("expected revoked SSH cert in RevokedKeys output")
+	if !strings.Contains(string(krl), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userPub)))) {
+		t.Fatalf("expected revoked SSH underlying public key in RevokedKeys output:\n%s", string(krl))
 	}
 }
 

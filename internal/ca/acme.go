@@ -85,6 +85,9 @@ func (e *Engine) IssueACMECertDER(ctx context.Context, csrDER []byte, dnsNames [
 	if err := csr.CheckSignature(); err != nil {
 		return nil, "", fmt.Errorf("ca: invalid ACME CSR signature: %w", err)
 	}
+	if err := validatePublicKeyStrength(csr.PublicKey); err != nil {
+		return nil, "", err
+	}
 	if err := verifyCSRSANsAllowed(csr, dnsNames, ipAddrs); err != nil {
 		return nil, "", err
 	}

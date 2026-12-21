@@ -138,6 +138,13 @@ func (e *Engine) SignSSHKey(ctx context.Context, p *SSHSignParams) (sqlcgen.SshC
 			ttl = 12 * time.Hour
 		}
 	}
+	maxTTL := 30 * 24 * time.Hour
+	if certType == "host" {
+		maxTTL = 365 * 24 * time.Hour
+	}
+	if ttl > maxTTL {
+		return sqlcgen.SshCertificate{}, fmt.Errorf("ca: ssh %s cert TTL %s exceeds maximum %s", certType, ttl, maxTTL)
+	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -276,8 +283,8 @@ func (e *Engine) RevokeSSHCertificate(ctx context.Context, serial int64, actor s
 	return e.q.GetSSHCertificate(ctx, serial)
 }
 
-// SSHRevokedKeys returns an OpenSSH RevokedKeys file listing all revoked SSH
-// certificates (compatible with sshd RevokedKeys directive).
+// SSHRevokedKeys returns an OpenSSH RevokedKeys file listing the underlying
+// public keys of all revoked SSH certificates (compatible with sshd RevokedKeys).
 func (e *Engine) SSHRevokedKeys(ctx context.Context) ([]byte, error) {
 	rows, err := e.q.ListRevokedSSHCertificates(ctx)
 	if err != nil {
@@ -286,8 +293,15 @@ func (e *Engine) SSHRevokedKeys(ctx context.Context) ([]byte, error) {
 	var sb strings.Builder
 	sb.WriteString("# piv-pki OpenSSH RevokedKeys list\n")
 	for i := range rows {
-		sb.WriteString(rows[i].CertAuthorized)
-		sb.WriteByte('\n')
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(rows[i].CertAuthorized))
+		if err != nil {
+			continue
+		}
+		if cert, ok := pub.(*ssh.Certificate); ok && cert.Key != nil {
+			pub = cert.Key
+		}
+		fmt.Fprintf(&sb, "# serial=%d key_id=%s\n", rows[i].Serial, rows[i].KeyID)
+		sb.Write(ssh.MarshalAuthorizedKey(pub))
 	}
 	return []byte(sb.String()), nil
 }
