@@ -136,6 +136,9 @@ func (h *OIDCHandler) DisplayName() string {
 
 // ServeHTTP dispatches /auth/oidc/* requests.
 func (h *OIDCHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
 	h.mux.ServeHTTP(w, r)
 }
 
@@ -172,14 +175,17 @@ func (h *OIDCHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	verifier := oauth2.GenerateVerifier()
 	redirectURL := h.resolvedRedirectURL(r)
 
-	h.storeTx(txID, oidcTx{
+	if !h.storeTx(txID, oidcTx{
 		state:       state,
 		nonce:       nonce,
 		verifier:    verifier,
 		redirectURL: redirectURL,
 		nextURL:     sanitizeNextURL(r.URL.Query().Get("next")),
 		expiresAt:   time.Now().Add(oidcTxTTL),
-	})
+	}) {
+		http.Error(w, "too many pending OIDC login attempts; try again shortly", http.StatusTooManyRequests)
+		return
+	}
 
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is true on TLS and X-Forwarded-Proto: https; HTTP allowed on loopback
 		Name:     oidcTxCookieName,
@@ -388,7 +394,7 @@ func sanitizeNextURL(raw string) string {
 	return raw
 }
 
-func (h *OIDCHandler) storeTx(id string, tx oidcTx) {
+func (h *OIDCHandler) storeTx(id string, tx oidcTx) bool {
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -398,8 +404,12 @@ func (h *OIDCHandler) storeTx(id string, tx oidcTx) {
 				delete(h.txs, k)
 			}
 		}
+		if len(h.txs) >= oidcMaxPending {
+			return false
+		}
 	}
 	h.txs[id] = tx
+	return true
 }
 
 func (h *OIDCHandler) consumeTx(r *http.Request) (oidcTx, bool) {

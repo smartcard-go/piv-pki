@@ -55,6 +55,9 @@ func NewCLILoginHandler(authMgr Authenticator, onAudit func(ctx context.Context,
 
 // ServeHTTP dispatches /auth/cli/* requests.
 func (h *CLILoginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
 	h.mux.ServeHTTP(w, r)
 }
 
@@ -100,13 +103,26 @@ func (h *CLILoginHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now()
 	h.mu.Lock()
+	if len(h.txs) >= 256 {
+		for k, v := range h.txs {
+			if now.After(v.expiresAt) {
+				delete(h.txs, k)
+			}
+		}
+		if len(h.txs) >= 256 {
+			h.mu.Unlock()
+			http.Error(w, "too many pending CLI login requests; try again shortly", http.StatusTooManyRequests)
+			return
+		}
+	}
 	h.txs[txID] = cliLoginTx{
 		csrf:      csrf,
 		callback:  cb,
 		state:     state,
 		name:      name,
-		expiresAt: time.Now().Add(cliLoginTTL),
+		expiresAt: now.Add(cliLoginTTL),
 	}
 	h.mu.Unlock()
 

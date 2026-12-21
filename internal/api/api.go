@@ -208,6 +208,12 @@ func (s *Server) Mount(mux *http.ServeMux) http.Handler {
 		hdr.Set("X-Frame-Options", "DENY")
 		hdr.Set("Referrer-Policy", "no-referrer")
 		hdr.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+		if r.TLS != nil {
+			hdr.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		if strings.HasPrefix(r.URL.Path, "/pivpki.v1.") {
+			hdr.Set("Cache-Control", "no-store")
+		}
 
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {

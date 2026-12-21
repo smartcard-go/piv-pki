@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/smartcard-go/cms"
 
+	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/db"
@@ -57,7 +59,8 @@ func TestESTCACertsAndSimpleEnroll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := httptest.NewTLSServer(est.NewHandler(eng, authMgr, est.Options{ValidityDays: 30}))
+	h := est.NewHandler(eng, authMgr, est.Options{ValidityDays: 30})
+	srv := httptest.NewTLSServer(h)
 	defer srv.Close()
 	hc := srv.Client()
 
@@ -106,6 +109,19 @@ func TestESTCACertsAndSimpleEnroll(t *testing.T) {
 		t.Fatalf("expected 401 for unauthenticated EST enroll, got %d", respUnauth.StatusCode)
 	}
 
+	// 2b. Cardholder self-service session must NOT be able to enroll via EST.
+	holderSess, err := authMgr.CreateSessionWithRole(ctx, "oidc:alice@example.com", auth.RoleCardholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqHolder := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://est.local/.well-known/est/simpleenroll", bytes.NewBufferString(csrB64))
+	reqHolder.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: holderSess})
+	recHolder := httptest.NewRecorder()
+	h.ServeHTTP(recHolder, reqHolder)
+	if recHolder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for cardholder session on EST simpleenroll, got %d", recHolder.Code)
+	}
+
 	// 3. Authenticated simpleenroll via HTTP Basic (token as password) succeeds.
 	reqEnroll, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/.well-known/est/simpleenroll", bytes.NewBufferString(csrB64))
 	reqEnroll.SetBasicAuth("est", tok)
@@ -127,7 +143,42 @@ func TestESTCACertsAndSimpleEnroll(t *testing.T) {
 	if err != nil || len(issuedSD.Certificates) != 1 {
 		t.Fatalf("parse issued cert PKCS#7: err=%v", err)
 	}
-	if issuedSD.Certificates[0].Subject.CommonName != "router.home.arpa" {
-		t.Fatalf("expected CN router.home.arpa, got %q", issuedSD.Certificates[0].Subject.CommonName)
+	leafCert := issuedSD.Certificates[0]
+	if leafCert.Subject.CommonName != "router.home.arpa" {
+		t.Fatalf("expected CN router.home.arpa, got %q", leafCert.Subject.CommonName)
+	}
+
+	// 4. simplereenroll with valid client cert for same SAN succeeds.
+	reqReenroll := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://est.local/.well-known/est/simplereenroll", bytes.NewBufferString(csrB64))
+	reqReenroll.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leafCert}}
+	recReenroll := httptest.NewRecorder()
+	h.ServeHTTP(recReenroll, reqReenroll)
+	if recReenroll.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid simplereenroll, got %d: %s", recReenroll.Code, recReenroll.Body.String())
+	}
+
+	// 5. simplereenroll requesting an unauthorized SAN must return 403.
+	evilCSR, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  pkix.Name{CommonName: "evil.home.arpa"},
+		DNSNames: []string{"evil.home.arpa"},
+	}, key)
+	reqEvil := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://est.local/.well-known/est/simplereenroll", bytes.NewBufferString(base64.StdEncoding.EncodeToString(evilCSR)))
+	reqEvil.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leafCert}}
+	recEvil := httptest.NewRecorder()
+	h.ServeHTTP(recEvil, reqEvil)
+	if recEvil.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unauthorized SAN in simplereenroll, got %d", recEvil.Code)
+	}
+
+	// 6. Revoked client cert must be rejected on simplereenroll (401).
+	if _, err := eng.RevokeCertificate(ctx, pki.SerialHex(leafCert.SerialNumber), 1, "admin"); err != nil {
+		t.Fatalf("RevokeCertificate: %v", err)
+	}
+	reqRevoked := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://est.local/.well-known/est/simplereenroll", bytes.NewBufferString(csrB64))
+	reqRevoked.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leafCert}}
+	recRevoked := httptest.NewRecorder()
+	h.ServeHTTP(recRevoked, reqRevoked)
+	if recRevoked.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked client cert on simplereenroll, got %d", recRevoked.Code)
 	}
 }

@@ -184,6 +184,9 @@ func (i *caIssuer) Issue(ctx context.Context, req acmeserver.IssueRequest) (acme
 	}
 	res := acmeserver.IssueResult{Chain: chain, CAReference: serial}
 	i.mu.Lock()
+	if len(i.ops) >= 2048 {
+		clear(i.ops)
+	}
 	i.ops[req.OperationID] = res
 	i.mu.Unlock()
 	return res, nil
@@ -214,6 +217,9 @@ func (r *caRevoker) Revoke(ctx context.Context, req acmeserver.RevokeRequest) er
 		return acmeserver.NewProblem(acmeserver.ErrorAlreadyRevoked, err.Error())
 	}
 	r.mu.Lock()
+	if len(r.ops) >= 2048 {
+		clear(r.ops)
+	}
 	r.ops[req.OperationID] = true
 	r.mu.Unlock()
 	return nil

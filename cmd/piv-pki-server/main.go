@@ -596,7 +596,12 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	if tsInst == nil {
 		return nil
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	go func() {
 		scheme := "https"
 		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
@@ -618,6 +623,8 @@ func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 		Addr:              cfg.publicAddr,
 		Handler:           otelhttp.NewHandler(public.NewHandler(engine), "piv-pki-public"),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	go func() {
 		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr)
@@ -755,6 +762,8 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 		Handler:           handler,
 		Protocols:         protos,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	if cfg.tlsCert != "" && cfg.tlsKey != "" {
 		srv.TLSConfig = tlsconfig.Server(tls.RequestClientCert)

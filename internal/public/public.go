@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -131,7 +132,9 @@ func servePublicGet(w http.ResponseWriter, r *http.Request, src Source, p string
 		return
 	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
+	if cd := mime.FormatMediaType("inline", map[string]string{"filename": filename}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	_, _ = w.Write(data) //nolint:gosec // binary/PEM CA certificate with X-Content-Type-Options: nosniff
 }
@@ -173,7 +176,7 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, encoded stri
 	case http.MethodPost:
 		reqDER, err = io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	case http.MethodGet:
-		if encoded == "" {
+		if encoded == "" || len(encoded) > 96<<10 {
 			writeOCSP(w, ocsp.MalformedRequestErrorResponse)
 			return
 		}

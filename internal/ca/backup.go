@@ -22,8 +22,12 @@ type ExpiringItem struct {
 // Backup writes a consistent online SQLite snapshot to destPath using VACUUM INTO
 // and enforces 0600 file permissions.
 func (e *Engine) Backup(ctx context.Context, sqldb *sql.DB, destPath string) error {
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("ca: backup mkdir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // directory requires owner execute bit (0700)
+		return fmt.Errorf("ca: chmod backup dir: %w", err)
 	}
 	_ = os.Remove(destPath)
 	if _, err := sqldb.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {

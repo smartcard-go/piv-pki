@@ -53,7 +53,7 @@ type WebAuthnHandler struct {
 	q       sqlcgen.Querier
 	auth    Authenticator
 	cfg     WebAuthnConfig
-	mux     *http.ServeMux
+	handler http.Handler
 	mu      sync.Mutex
 	pending map[string]webauthnSession
 }
@@ -63,25 +63,29 @@ func NewWebAuthnHandler(q sqlcgen.Querier, authMgr Authenticator, cfg WebAuthnCo
 	if strings.TrimSpace(cfg.RPDisplayName) == "" {
 		cfg.RPDisplayName = "piv-pki"
 	}
+	mux := http.NewServeMux()
 	h := &WebAuthnHandler{
 		q:       q,
 		auth:    authMgr,
 		cfg:     cfg,
-		mux:     http.NewServeMux(),
 		pending: make(map[string]webauthnSession),
 	}
-	h.mux.HandleFunc("POST /auth/webauthn/register/begin", h.handleRegisterBegin)
-	h.mux.HandleFunc("POST /auth/webauthn/register/finish", h.handleRegisterFinish)
-	h.mux.HandleFunc("POST /auth/webauthn/login/begin", h.handleLoginBegin)
-	h.mux.HandleFunc("POST /auth/webauthn/login/finish", h.handleLoginFinish)
-	h.mux.HandleFunc("GET /auth/webauthn/credentials", h.handleListCredentials)
-	h.mux.HandleFunc("DELETE /auth/webauthn/credentials/{id}", h.handleDeleteCredential)
+	mux.HandleFunc("POST /auth/webauthn/register/begin", h.handleRegisterBegin)
+	mux.HandleFunc("POST /auth/webauthn/register/finish", h.handleRegisterFinish)
+	mux.HandleFunc("POST /auth/webauthn/login/begin", h.handleLoginBegin)
+	mux.HandleFunc("POST /auth/webauthn/login/finish", h.handleLoginFinish)
+	mux.HandleFunc("GET /auth/webauthn/credentials", h.handleListCredentials)
+	mux.HandleFunc("DELETE /auth/webauthn/credentials/{id}", h.handleDeleteCredential)
+	h.handler = http.NewCrossOriginProtection().Handler(mux)
 	return h
 }
 
-// ServeHTTP dispatches /auth/webauthn/* requests.
+// ServeHTTP dispatches /auth/webauthn/* requests with CSRF and no-store headers.
 func (h *WebAuthnHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.mux.ServeHTTP(w, r)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	h.handler.ServeHTTP(w, r)
 }
 
 // HasCredentials reports whether at least one passkey is registered.
@@ -382,6 +386,9 @@ func (h *WebAuthnHandler) saveSession(s webauthnSession) (string, error) {
 			if now.After(v.expiresAt) {
 				delete(h.pending, k)
 			}
+		}
+		if len(h.pending) >= webauthnMaxPending {
+			return "", errors.New("too many pending webauthn sessions")
 		}
 	}
 	h.pending[id] = s

@@ -16,6 +16,7 @@ import (
 
 	"github.com/smartcard-go/cms"
 
+	pki "github.com/smartcard-go/piv-pki"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 )
@@ -91,7 +92,7 @@ func (s *server) handleCACerts(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleEnroll(reenroll bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := s.authenticate(r.Context(), r, reenroll)
+		actor, clientCert, ok := s.authenticate(r.Context(), r, reenroll)
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Basic realm="piv-pki EST"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
@@ -111,6 +112,12 @@ func (s *server) handleEnroll(reenroll bool) http.HandlerFunc {
 		if err != nil || csr.CheckSignature() != nil {
 			http.Error(w, "invalid CSR signature", http.StatusBadRequest)
 			return
+		}
+		if clientCert != nil {
+			if err := verifyReenrollSANSubset(csr, clientCert); err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
 		}
 		now := time.Now().UTC()
 		chainDER, _, err := s.ca.IssueACMECertDER(
@@ -140,13 +147,13 @@ func (s *server) handleEnroll(reenroll bool) http.HandlerFunc {
 	}
 }
 
-func (s *server) authenticate(ctx context.Context, r *http.Request, allowClientCert bool) (string, bool) {
-	// 1. Standard Bearer API token or admin mTLS via auth.Authenticator.
-	if subj, ok := s.auth.Authenticate(ctx, r); ok {
-		return subj, true
+func (s *server) authenticate(ctx context.Context, r *http.Request, allowClientCert bool) (actor string, clientCert *x509.Certificate, ok bool) {
+	// 1. Standard Bearer API token, admin session, or admin mTLS via auth.Authenticator.
+	if subj, role, authed := s.auth.AuthenticateWithRole(ctx, r); authed && role == auth.RoleAdmin {
+		return subj, nil, true
 	}
 	// 2. HTTP Basic Auth where password (or username) is a Bearer API token.
-	if user, pass, ok := r.BasicAuth(); ok {
+	if user, pass, hasBasic := r.BasicAuth(); hasBasic {
 		tok := strings.TrimSpace(pass)
 		if tok == "" {
 			tok = strings.TrimSpace(user)
@@ -155,18 +162,18 @@ func (s *server) authenticate(ctx context.Context, r *http.Request, allowClientC
 			clone := r.Clone(ctx)
 			clone.Header = r.Header.Clone()
 			clone.Header.Set("Authorization", "Bearer "+tok)
-			if subj, ok := s.auth.Authenticate(ctx, clone); ok {
-				return subj, true
+			if subj, role, authed := s.auth.AuthenticateWithRole(ctx, clone); authed && role == auth.RoleAdmin {
+				return subj, nil, true
 			}
 		}
 	}
-	// 3. For simplereenroll, accept any valid non-revoked client cert chained to our Root CA.
+	// 3. For simplereenroll, accept a valid non-revoked client cert chained to our Root CA.
 	if allowClientCert && r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
-		if subj, ok := s.verifyClientCert(ctx, r.TLS.PeerCertificates); ok {
-			return subj, true
+		if subj, authed := s.verifyClientCert(ctx, r.TLS.PeerCertificates); authed {
+			return subj, r.TLS.PeerCertificates[0], true
 		}
 	}
-	return "", false
+	return "", nil, false
 }
 
 func (s *server) verifyClientCert(ctx context.Context, peers []*x509.Certificate) (string, bool) {
@@ -198,7 +205,38 @@ func (s *server) verifyClientCert(ctx context.Context, peers []*x509.Certificate
 	}); err != nil {
 		return "", false
 	}
+	// Verify the certificate is known to this CA and has NOT been revoked.
+	serial := pki.SerialHex(peers[0].SerialNumber)
+	rec, err := s.ca.Queries().GetCertificate(ctx, serial)
+	if err != nil || rec.RevokedAt.Valid {
+		return "", false
+	}
 	return peers[0].Subject.CommonName, true
+}
+
+func verifyReenrollSANSubset(csr *x509.CertificateRequest, clientCert *x509.Certificate) error {
+	allowedDNS := make(map[string]bool, len(clientCert.DNSNames))
+	for _, d := range clientCert.DNSNames {
+		allowedDNS[strings.ToLower(d)] = true
+	}
+	for _, d := range csr.DNSNames {
+		if !allowedDNS[strings.ToLower(d)] {
+			return errors.New("simplereenroll CSR DNS name is not present in authenticating client certificate")
+		}
+	}
+	for _, ip := range csr.IPAddresses {
+		matched := false
+		for _, allowed := range clientCert.IPAddresses {
+			if allowed.Equal(ip) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return errors.New("simplereenroll CSR IP address is not present in authenticating client certificate")
+		}
+	}
+	return nil
 }
 
 func decodeCSR(raw []byte) ([]byte, error) {
