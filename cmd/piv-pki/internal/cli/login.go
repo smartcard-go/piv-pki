@@ -12,12 +12,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
+	"github.com/pkg/browser"
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
 )
@@ -194,7 +193,7 @@ func (a *App) runCLILogin(ctx context.Context, name string, noBrowser bool) erro
 
 	_, _ = fmt.Fprintf(a.Out, "Open this URL to authorize piv-pki CLI:\n  %s\n", loginURL)
 	if !noBrowser {
-		_ = openBrowser(ctx, loginURL)
+		_ = browser.OpenURL(loginURL)
 	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -218,17 +217,4 @@ func (a *App) runCLILogin(ctx context.Context, name string, noBrowser bool) erro
 	case <-waitCtx.Done():
 		return errors.New("timed out waiting for browser authorization")
 	}
-}
-
-func openBrowser(ctx context.Context, targetURL string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.CommandContext(ctx, "open", targetURL) //nolint:gosec // targetURL is constructed from configured --server
-	case "windows":
-		cmd = exec.CommandContext(ctx, "cmd", "/c", "start", targetURL) //nolint:gosec // targetURL is constructed from configured --server
-	default:
-		cmd = exec.CommandContext(ctx, "xdg-open", targetURL) //nolint:gosec // targetURL is constructed from configured --server
-	}
-	return cmd.Start()
 }

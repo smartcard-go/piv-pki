@@ -17,6 +17,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/go-tpm v0.9.8
 	github.com/misiektoja/go-acme-server v0.8.1
+	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/rs/cors v1.11.1
 	github.com/smartcard-go/clikit v0.1.2
