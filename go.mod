@@ -2,6 +2,8 @@ module github.com/smartcard-go/piv-pki
 
 go 1.27.5
 
+godebug tlskex=no256ecc
+
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 	connectrpc.com/connect/v2 v2.2.0
