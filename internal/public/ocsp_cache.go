@@ -1,10 +1,12 @@
 package public
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
-	"github.com/hashicorp/golang-lru/v2/expirable"
+	"github.com/smartcard-go/piv-pki/internal/cache"
 )
 
 const (
@@ -12,30 +14,34 @@ const (
 	ocspCacheMaxEntries = 4096
 )
 
-// ocspCache wraps hashicorp/golang-lru/v2/expirable to provide an O(1) bounded
-// LRU + TTL cache for signed OCSP responses, protecting /ocsp against CPU
-// exhaustion floods without letting random-serial scans evict hot entries.
+// ocspCache adapts cache.Cache (in-memory LRU or Redis) for signed OCSP responses.
 type ocspCache struct {
-	lru *expirable.LRU[[32]byte, []byte]
+	store cache.Cache
 }
 
-func newOCSPCache() *ocspCache {
-	return &ocspCache{
-		lru: expirable.NewLRU[[32]byte, []byte](ocspCacheMaxEntries, nil, ocspCacheTTL),
+func newOCSPCache(store cache.Cache) *ocspCache {
+	if store == nil {
+		store = cache.NewMemory(ocspCacheMaxEntries, ocspCacheTTL)
 	}
+	return &ocspCache{store: store}
 }
 
-func (c *ocspCache) get(reqDER []byte, _ time.Time) ([]byte, bool) {
-	return c.lru.Get(sha256.Sum256(reqDER))
+func ocspCacheKey(reqDER []byte) string {
+	sum := sha256.Sum256(reqDER)
+	return hex.EncodeToString(sum[:])
 }
 
-func (c *ocspCache) put(reqDER, resp []byte, _ time.Time) {
+func (c *ocspCache) get(ctx context.Context, reqDER []byte) ([]byte, bool) {
+	return c.store.Get(ctx, ocspCacheKey(reqDER))
+}
+
+func (c *ocspCache) put(ctx context.Context, reqDER, resp []byte) {
 	if len(resp) == 0 {
 		return
 	}
-	c.lru.Add(sha256.Sum256(reqDER), append([]byte(nil), resp...))
+	_ = c.store.Set(ctx, ocspCacheKey(reqDER), resp, ocspCacheTTL)
 }
 
-func (c *ocspCache) purge() {
-	c.lru.Purge()
+func (c *ocspCache) purge(ctx context.Context) {
+	_ = c.store.Purge(ctx)
 }

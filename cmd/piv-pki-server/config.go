@@ -28,6 +28,7 @@ type serverConfig struct {
 	publicAddr            string
 	publicMinimal         bool
 	publicSCEP            bool
+	cacheRedisURL         string
 	otelEndpoint          string
 	otelInsecure          bool
 	tlsCert               string
@@ -102,6 +103,7 @@ var forbiddenSecretKeys = slices.Concat(
 		"alert-slack-token", "alert_slack_token",
 		"alert-smtp-password", "alert_smtp_password",
 		"scep-challenge", "scep_challenge",
+		"cache-redis-url", "cache_redis_url",
 	},
 )
 
@@ -119,6 +121,7 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
 	pf.BoolVar(&c.publicMinimal, "public-minimal", false, "Restrict --public-listen strictly to RFC 5280 endpoints (CRL, AIA, CA certs, OCSP; disables /qr, /ssh, .mobileconfig)")
 	pf.BoolVar(&c.publicSCEP, "public-scep", false, "Also expose /scep on the unencrypted --public-listen server (by default /scep is only on the Admin server)")
+	pf.StringVar(&c.cacheRedisURL, "cache-redis-url", "", "Optional Redis URL (redis:// or rediss://) for distributed OCSP caching (or PIV_PKI_CACHE_REDIS_URL; empty = in-memory LRU)")
 	pf.StringVar(&c.otelEndpoint, "otel-endpoint", "", "OpenTelemetry OTLP gRPC endpoint (e.g. 127.0.0.1:4317; or set OTEL_EXPORTER_OTLP_ENDPOINT)")
 	pf.BoolVar(&c.otelInsecure, "otel-insecure", false, "Use plaintext gRPC for OpenTelemetry OTLP exporter")
 	pf.StringVar(&c.tlsCert, "tls-cert", "", "TLS certificate PEM file for --admin-listen")
@@ -299,6 +302,9 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.publicAddr = v.GetString("public-listen")
 	c.publicMinimal = v.GetBool("public-minimal")
 	c.publicSCEP = v.GetBool("public-scep")
+	if c.cacheRedisURL == "" {
+		c.cacheRedisURL = os.Getenv("PIV_PKI_CACHE_REDIS_URL")
+	}
 	c.otelEndpoint = v.GetString("otel-endpoint")
 	c.otelInsecure = v.GetBool("otel-insecure")
 	c.tlsCert = v.GetString("tls-cert")

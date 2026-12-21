@@ -30,6 +30,7 @@ import (
 	"golang.org/x/crypto/ocsp"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/cache"
 	"github.com/smartcard-go/piv-pki/internal/db/sqlcgen"
 )
 
@@ -57,6 +58,9 @@ type Options struct {
 	// ReadyCheck is an optional readiness probe invoked by GET /readyz
 	// (e.g. SQLite ping + CA unlock check). Nil defaults to 200 ok.
 	ReadyCheck func(ctx context.Context) error
+	// Cache is an optional Cache backend (e.g. Memory or Redis) for signed OCSP
+	// responses. Nil defaults to a bounded in-memory LRU cache.
+	Cache cache.Cache
 }
 
 // Handler serves public PKI distribution endpoints and exposes
@@ -81,14 +85,14 @@ func NewHandlerWithOptions(src Source, opts Options) *Handler {
 		src:     src,
 		opts:    opts,
 		ocspSem: make(chan struct{}, 8),
-		cache:   newOCSPCache(),
+		cache:   newOCSPCache(opts.Cache),
 	}
 }
 
 // InvalidateOCSPCache immediately evicts all cached OCSP responses (called on
 // certificate or card revocation so /ocsp never serves a stale "good" status).
 func (h *Handler) InvalidateOCSPCache() {
-	h.cache.purge()
+	h.cache.purge(context.Background())
 }
 
 // ServeHTTP dispatches public PKI HTTP requests.
@@ -348,7 +352,7 @@ func serveCRL(w http.ResponseWriter, r *http.Request, src Source, name string, d
 	writeWithETag(w, r, crl.Der)
 }
 
-func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, cache *ocspCache, encoded string) {
+func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, oc *ocspCache, encoded string) {
 	var reqDER []byte
 	var err error
 	switch r.Method {
@@ -373,8 +377,7 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, cache *ocspC
 		writeOCSP(w, ocsp.MalformedRequestErrorResponse)
 		return
 	}
-	now := time.Now()
-	if cached, ok := cache.get(reqDER, now); ok {
+	if cached, ok := oc.get(r.Context(), reqDER); ok {
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		writeOCSP(w, cached)
 		return
@@ -384,7 +387,7 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, cache *ocspC
 		writeOCSP(w, ocsp.InternalErrorErrorResponse)
 		return
 	}
-	cache.put(reqDER, resp, now)
+	oc.put(r.Context(), reqDER, resp)
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	writeOCSP(w, resp)
 }

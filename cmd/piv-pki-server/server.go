@@ -20,6 +20,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/api"
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/cache"
 	"github.com/smartcard-go/piv-pki/internal/keystore"
 	"github.com/smartcard-go/piv-pki/internal/notify"
 	"github.com/smartcard-go/piv-pki/internal/public"
@@ -174,12 +175,13 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	return srv
 }
 
-func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, trustedProxies *auth.TrustedProxies, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, cacheStore cache.Cache, trustedProxies *auth.TrustedProxies, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
 	if cfg.publicAddr == "" {
 		return nil
 	}
 	pubHandler := public.NewHandlerWithOptions(engine, public.Options{
 		Minimal: cfg.publicMinimal,
+		Cache:   cacheStore,
 		ReadyCheck: func(rctx context.Context) error {
 			if err := sqldb.PingContext(rctx); err != nil {
 				return fmt.Errorf("database unreachable: %w", err)

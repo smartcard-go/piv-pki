@@ -21,6 +21,7 @@ import (
 
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/cache"
 	"github.com/smartcard-go/piv-pki/internal/db"
 	"github.com/smartcard-go/piv-pki/internal/est"
 	"github.com/smartcard-go/piv-pki/internal/scep"
@@ -175,7 +176,20 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 	} else {
 		tsHTTP = serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	}
-	pubSrv := servePublicHTTP(ctx, cfg, engine, sqldb, trustedProxies, scepHandler, log, errCh)
+	var cacheStore cache.Cache
+	if strings.TrimSpace(cfg.cacheRedisURL) != "" {
+		rc, cErr := cache.NewRedis(ctx, cfg.cacheRedisURL, "piv-pki:ocsp:", 60*time.Second)
+		if cErr != nil {
+			return cErr
+		}
+		cacheStore = rc
+		log.InfoContext(ctx, "OCSP cache backend initialized", "backend", "redis")
+	} else {
+		cacheStore = cache.NewMemory(4096, 60*time.Second)
+	}
+	defer func() { _ = cacheStore.Close() }()
+
+	pubSrv := servePublicHTTP(ctx, cfg, engine, sqldb, cacheStore, trustedProxies, scepHandler, log, errCh)
 
 	select {
 	case <-ctx.Done():
