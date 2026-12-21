@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexedwards/argon2id"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/scrypt"
 
@@ -118,23 +119,22 @@ func (m *Manager) IsConfigured(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
+var argon2idParams = &argon2id.Params{
+	Memory:      argonMemory,
+	Iterations:  argonTime,
+	Parallelism: argonThreads,
+	SaltLength:  16,
+	KeyLength:   argonKeyLen,
+}
+
 func hashPasswordArgon2id(password string) (string, error) {
 	if len(password) < 8 {
 		return "", errors.New("admin password must be at least 8 characters")
 	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	pw := []byte(password)
-	defer clear(pw)
-	dk := argon2.IDKey(pw, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	return fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, argonMemory, argonTime, argonThreads,
-		hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
+	return argon2id.CreateHash(password, argon2idParams)
 }
 
-// SetPassword hashes (Argon2id) and persists the admin password.
+// SetPassword hashes (Argon2id via alexedwards/argon2id) and persists the admin password.
 func (m *Manager) SetPassword(ctx context.Context, password string) error {
 	encoded, err := hashPasswordArgon2id(password)
 	if err != nil {
@@ -178,6 +178,9 @@ func (m *Manager) VerifyPassword(ctx context.Context, password string) (bool, er
 	}
 	if err != nil {
 		return false, err
+	}
+	if strings.HasPrefix(stored, "$argon2id$") {
+		return argon2id.ComparePasswordAndHash(password, stored)
 	}
 	parts := strings.Split(stored, "$")
 	switch {

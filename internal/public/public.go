@@ -348,5 +348,5 @@ func handleOCSP(w http.ResponseWriter, r *http.Request, src Source, cache *ocspC
 
 func writeOCSP(w http.ResponseWriter, resp []byte) {
 	w.Header().Set("Content-Type", "application/ocsp-response")
-	_, _ = w.Write(resp)
+	_, _ = w.Write(resp) //nolint:gosec // G705: binary DER application/ocsp-response with nosniff + CSP default-src 'none'
 }

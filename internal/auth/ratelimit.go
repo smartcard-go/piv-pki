@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-chi/httprate"
 	"golang.org/x/time/rate"
 )
 
@@ -194,6 +195,14 @@ func (l *IPRateLimiter) Allow(ip string) bool {
 	}
 	e.lastSeen = now
 	return e.lim.Allow()
+}
+
+// HTTPRateLimit returns a chi-compatible HTTP middleware powered by
+// github.com/go-chi/httprate using proxies.ClientIP as the rate-limit key.
+func HTTPRateLimit(requestLimit int, window time.Duration, proxies *TrustedProxies) func(http.Handler) http.Handler {
+	return httprate.LimitBy(requestLimit, window, func(r *http.Request) (string, error) {
+		return proxies.ClientIP(r), nil
+	})
 }
 
 // RateLimitMiddleware wraps next with per-IP rate limiting using proxies to

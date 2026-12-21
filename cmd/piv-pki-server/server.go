@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/smartcard-go/piv-pki/internal/acme"
@@ -177,20 +179,21 @@ func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, 
 		return nil
 	}
 	pubHandler := public.NewHandlerWithOptions(engine, public.Options{Minimal: cfg.publicMinimal})
-	generalLimiter := auth.NewIPRateLimiter(20*time.Millisecond, 120) // 50 req/s, burst 120 per IP
-	heavyLimiter := auth.NewIPRateLimiter(100*time.Millisecond, 30)   // 10 req/s, burst 30 per IP for /ocsp and /qr/
-	scepLimiter := auth.NewIPRateLimiter(6*time.Second, 20)           // strict brute-force limit if --public-scep
 
-	pubMux := http.NewServeMux()
+	r := chi.NewRouter()
+	r.Use(middleware.Recoverer)
 	if scepHandler != nil && cfg.publicSCEP {
-		pubMux.Handle("/scep", auth.RateLimitMiddleware(scepLimiter, trustedProxies, scepHandler))
+		r.With(auth.HTTPRateLimit(20, 2*time.Minute, trustedProxies)).Handle("/scep", scepHandler)
 	}
-	pubMux.Handle("/ocsp", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
-	pubMux.Handle("/ocsp/", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
-	pubMux.Handle("/qr/", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
-	pubMux.Handle("/", auth.RateLimitMiddleware(generalLimiter, trustedProxies, pubHandler))
+	r.Group(func(hr chi.Router) {
+		hr.Use(auth.HTTPRateLimit(30, 3*time.Second, trustedProxies))
+		hr.Handle("/ocsp", pubHandler)
+		hr.Handle("/ocsp/*", pubHandler)
+		hr.Handle("/qr/*", pubHandler)
+	})
+	r.With(auth.HTTPRateLimit(120, 2*time.Second, trustedProxies)).Handle("/*", pubHandler)
 
-	wrapped := otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, pubMux), "piv-pki-public")
+	wrapped := otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, r), "piv-pki-public")
 	srv := &http.Server{
 		Addr:              cfg.publicAddr,
 		Handler:           wrapped,
@@ -357,28 +360,31 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 	apiSrv := api.New(engine, authMgr, apiOpts)
 	handler := apiSrv.Mount(mux)
 
-	authLimiter := auth.NewIPRateLimiter(6*time.Second, 20)
-	outer := http.NewServeMux()
+	r := chi.NewRouter()
+	r.Use(middleware.Recoverer)
 	if acmeHandler != nil {
-		outer.Handle("/acme/", acmeHandler)
+		r.Handle("/acme/*", acmeHandler)
 	}
 	if estHandler != nil {
-		outer.Handle("/.well-known/est/", estHandler)
+		r.Handle("/.well-known/est/*", estHandler)
 	}
 	if scepHandler != nil {
-		outer.Handle("/scep", scepHandler)
+		r.Handle("/scep", scepHandler)
 	}
-	if oidcHandler != nil {
-		outer.Handle("/auth/oidc/", auth.RateLimitMiddleware(authLimiter, trustedProxies, oidcHandler))
-	}
-	if webauthnHandler != nil {
-		outer.Handle("/auth/webauthn/", auth.RateLimitMiddleware(authLimiter, trustedProxies, webauthnHandler))
-	}
-	if cliLoginHandler != nil {
-		outer.Handle("/auth/cli/", auth.RateLimitMiddleware(authLimiter, trustedProxies, cliLoginHandler))
-	}
-	outer.Handle("/", handler)
-	handler = otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, outer), "piv-pki-admin")
+	r.Group(func(ar chi.Router) {
+		ar.Use(auth.HTTPRateLimit(20, 2*time.Minute, trustedProxies))
+		if oidcHandler != nil {
+			ar.Handle("/auth/oidc/*", oidcHandler)
+		}
+		if webauthnHandler != nil {
+			ar.Handle("/auth/webauthn/*", webauthnHandler)
+		}
+		if cliLoginHandler != nil {
+			ar.Handle("/auth/cli/*", cliLoginHandler)
+		}
+	})
+	r.Handle("/*", handler)
+	handler = otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, r), "piv-pki-admin")
 
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)

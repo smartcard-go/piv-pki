@@ -1,17 +1,39 @@
 package ca
 
 import (
-	"bytes"
 	"crypto/x509"
-	"encoding/base64"
-	"encoding/xml"
 	"fmt"
 	"uuid"
+
+	"howett.net/plist"
 )
 
+type mobileConfigProfile struct {
+	PayloadContent           []mobileConfigCertPayload `plist:"PayloadContent"`
+	PayloadDescription       string                    `plist:"PayloadDescription"`
+	PayloadDisplayName       string                    `plist:"PayloadDisplayName"`
+	PayloadIdentifier        string                    `plist:"PayloadIdentifier"`
+	PayloadOrganization      string                    `plist:"PayloadOrganization"`
+	PayloadRemovalDisallowed bool                      `plist:"PayloadRemovalDisallowed"`
+	PayloadType              string                    `plist:"PayloadType"`
+	PayloadUUID              string                    `plist:"PayloadUUID"`
+	PayloadVersion           int                       `plist:"PayloadVersion"`
+}
+
+type mobileConfigCertPayload struct {
+	PayloadCertificateFileName string `plist:"PayloadCertificateFileName"`
+	PayloadContent             []byte `plist:"PayloadContent"`
+	PayloadDescription         string `plist:"PayloadDescription"`
+	PayloadDisplayName         string `plist:"PayloadDisplayName"`
+	PayloadIdentifier          string `plist:"PayloadIdentifier"`
+	PayloadType                string `plist:"PayloadType"`
+	PayloadUUID                string `plist:"PayloadUUID"`
+	PayloadVersion             int    `plist:"PayloadVersion"`
+}
+
 // BuildAppleMobileConfig builds an Apple Configuration Profile (.mobileconfig)
-// XML plist installing cert (and any additional chain certificates) on macOS
-// and iOS devices.
+// XML plist via howett.net/plist installing root (and any additional chain
+// certificates) on macOS and iOS devices.
 func BuildAppleMobileConfig(caName, org string, root *x509.Certificate, extras ...*x509.Certificate) ([]byte, error) {
 	if org == "" {
 		org = root.Subject.CommonName
@@ -19,15 +41,9 @@ func BuildAppleMobileConfig(caName, org string, root *x509.Certificate, extras .
 	if org == "" {
 		org = caName
 	}
-	topUUID := uuid.NewV4().String()
-
-	var buf bytes.Buffer
-	buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	buf.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
-	buf.WriteString(`<plist version="1.0">` + "\n<dict>\n")
-	buf.WriteString("\t<key>PayloadContent</key>\n\t<array>\n")
 
 	all := append([]*x509.Certificate{root}, extras...)
+	payloads := make([]mobileConfigCertPayload, 0, len(all))
 	for i, c := range all {
 		payloadType := "com.apple.security.root"
 		if i > 0 || !c.IsCA || c.Subject.String() != c.Issuer.String() {
@@ -38,38 +54,28 @@ func BuildAppleMobileConfig(caName, org string, root *x509.Certificate, extras .
 			cn = fmt.Sprintf("%s-%d", caName, i)
 		}
 		certUUID := uuid.NewV4().String()
-		b64 := base64.StdEncoding.EncodeToString(c.Raw)
-		buf.WriteString("\t\t<dict>\n")
-		writePlistKV(&buf, "\t\t\t", "PayloadCertificateFileName", cn+".cer")
-		buf.WriteString("\t\t\t<key>PayloadContent</key>\n\t\t\t<data>")
-		buf.WriteString(b64)
-		buf.WriteString("</data>\n")
-		writePlistKV(&buf, "\t\t\t", "PayloadDescription", "Installs CA certificate "+cn)
-		writePlistKV(&buf, "\t\t\t", "PayloadDisplayName", cn)
-		writePlistKV(&buf, "\t\t\t", "PayloadIdentifier", "com.smartcard-go.piv-pki.cert."+certUUID)
-		writePlistKV(&buf, "\t\t\t", "PayloadType", payloadType)
-		writePlistKV(&buf, "\t\t\t", "PayloadUUID", certUUID)
-		buf.WriteString("\t\t\t<key>PayloadVersion</key>\n\t\t\t<integer>1</integer>\n")
-		buf.WriteString("\t\t</dict>\n")
+		payloads = append(payloads, mobileConfigCertPayload{
+			PayloadCertificateFileName: cn + ".cer",
+			PayloadContent:             c.Raw,
+			PayloadDescription:         "Installs CA certificate " + cn,
+			PayloadDisplayName:         cn,
+			PayloadIdentifier:          "com.smartcard-go.piv-pki.cert." + certUUID,
+			PayloadType:                payloadType,
+			PayloadUUID:                certUUID,
+			PayloadVersion:             1,
+		})
 	}
 
-	buf.WriteString("\t</array>\n")
-	writePlistKV(&buf, "\t", "PayloadDescription", "Trusts the "+org+" CA hierarchy")
-	writePlistKV(&buf, "\t", "PayloadDisplayName", org+" CA")
-	writePlistKV(&buf, "\t", "PayloadIdentifier", "com.smartcard-go.piv-pki.profile."+caName)
-	writePlistKV(&buf, "\t", "PayloadOrganization", org)
-	buf.WriteString("\t<key>PayloadRemovalDisallowed</key>\n\t<false/>\n")
-	writePlistKV(&buf, "\t", "PayloadType", "Configuration")
-	writePlistKV(&buf, "\t", "PayloadUUID", topUUID)
-	buf.WriteString("\t<key>PayloadVersion</key>\n\t<integer>1</integer>\n")
-	buf.WriteString("</dict>\n</plist>\n")
-	return buf.Bytes(), nil
-}
-
-func writePlistKV(buf *bytes.Buffer, indent, key, val string) {
-	buf.WriteString(indent + "<key>")
-	_ = xml.EscapeText(buf, []byte(key))
-	buf.WriteString("</key>\n" + indent + "<string>")
-	_ = xml.EscapeText(buf, []byte(val))
-	buf.WriteString("</string>\n")
+	profile := mobileConfigProfile{
+		PayloadContent:           payloads,
+		PayloadDescription:       "Trusts the " + org + " CA hierarchy",
+		PayloadDisplayName:       org + " CA",
+		PayloadIdentifier:        "com.smartcard-go.piv-pki.profile." + caName,
+		PayloadOrganization:      org,
+		PayloadRemovalDisallowed: false,
+		PayloadType:              "Configuration",
+		PayloadUUID:              uuid.NewV4().String(),
+		PayloadVersion:           1,
+	}
+	return plist.MarshalIndent(profile, plist.XMLFormat, "\t")
 }

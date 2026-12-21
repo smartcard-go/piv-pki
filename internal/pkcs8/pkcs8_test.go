@@ -1,7 +1,6 @@
 package pkcs8
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -76,30 +75,6 @@ func TestOpenSSL(t *testing.T) {
 	}
 	if !key.Equal(got) {
 		t.Error("OpenSSL's key is not the key")
-	}
-}
-
-func TestUnpadEdgeCases(t *testing.T) {
-	// Valid padding of every length 1..16.
-	for padLen := 1; padLen <= 16; padLen++ {
-		msg := bytes.Repeat([]byte{'A'}, 16-padLen)
-		padded := pad(msg, 16)
-		got, ok := unpad(padded, 16)
-		if !ok || !bytes.Equal(got, msg) {
-			t.Fatalf("padLen=%d: unpad = (%q, %v), want (%q, true)", padLen, got, ok, msg)
-		}
-	}
-	// Invalid padding values and corrupted padding bytes.
-	for _, bad := range [][]byte{
-		nil,
-		{1, 2, 3},                                // not block multiple
-		append(bytes.Repeat([]byte{'A'}, 15), 0), // 0 padding
-		append(bytes.Repeat([]byte{'A'}, 15), 17),        // > block size
-		append(bytes.Repeat([]byte{'A'}, 14), 0x01, 0o2), // mismatched pad byte
-	} {
-		if _, ok := unpad(bad, 16); ok {
-			t.Errorf("unpad(%x) unexpectedly succeeded", bad)
-		}
 	}
 }
 

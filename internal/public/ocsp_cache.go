@@ -2,8 +2,9 @@ package public
 
 import (
 	"crypto/sha256"
-	"sync"
 	"time"
+
+	"github.com/hashicorp/golang-lru/v2/expirable"
 )
 
 const (
@@ -11,52 +12,26 @@ const (
 	ocspCacheMaxEntries = 4096
 )
 
-type ocspCacheEntry struct {
-	resp      []byte
-	expiresAt time.Time
-}
-
-// ocspCache is a bounded, concurrency-safe TTL cache for signed OCSP responses
-// to protect the public /ocsp responder against CPU exhaustion floods.
+// ocspCache wraps hashicorp/golang-lru/v2/expirable to provide an O(1) bounded
+// LRU + TTL cache for signed OCSP responses, protecting /ocsp against CPU
+// exhaustion floods without letting random-serial scans evict hot entries.
 type ocspCache struct {
-	mu      sync.RWMutex
-	entries map[[32]byte]ocspCacheEntry
+	lru *expirable.LRU[[32]byte, []byte]
 }
 
 func newOCSPCache() *ocspCache {
-	return &ocspCache{entries: make(map[[32]byte]ocspCacheEntry)}
-}
-
-func (c *ocspCache) get(reqDER []byte, now time.Time) ([]byte, bool) {
-	key := sha256.Sum256(reqDER)
-	c.mu.RLock()
-	ent, ok := c.entries[key]
-	c.mu.RUnlock()
-	if !ok || now.After(ent.expiresAt) {
-		return nil, false
+	return &ocspCache{
+		lru: expirable.NewLRU[[32]byte, []byte](ocspCacheMaxEntries, nil, ocspCacheTTL),
 	}
-	return ent.resp, true
 }
 
-func (c *ocspCache) put(reqDER, resp []byte, now time.Time) {
+func (c *ocspCache) get(reqDER []byte, _ time.Time) ([]byte, bool) {
+	return c.lru.Get(sha256.Sum256(reqDER))
+}
+
+func (c *ocspCache) put(reqDER, resp []byte, _ time.Time) {
 	if len(resp) == 0 {
 		return
 	}
-	key := sha256.Sum256(reqDER)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.entries) >= ocspCacheMaxEntries {
-		for k, v := range c.entries {
-			if now.After(v.expiresAt) {
-				delete(c.entries, k)
-			}
-		}
-		if len(c.entries) >= ocspCacheMaxEntries {
-			clear(c.entries)
-		}
-	}
-	c.entries[key] = ocspCacheEntry{
-		resp:      append([]byte(nil), resp...),
-		expiresAt: now.Add(ocspCacheTTL),
-	}
+	c.lru.Add(sha256.Sum256(reqDER), append([]byte(nil), resp...))
 }
