@@ -174,6 +174,7 @@ func (a *App) cardCmd() *cobra.Command {
 			return s.Flush()
 		},
 	})
+	c.AddCommand(a.cardMgmtKeyCmd())
 	return c
 }
 

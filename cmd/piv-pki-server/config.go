@@ -14,75 +14,76 @@ import (
 )
 
 type serverConfig struct {
-	configFile         string
-	configUsed         string
-	dbPath             string
-	listenAddr         string
-	publicAddr         string
-	otelEndpoint       string
-	otelInsecure       bool
-	tlsCert            string
-	tlsKey             string
-	passphraseFile     string
-	tpmDevice          string
-	tpmPassphraseBlob  string
-	adminPassword      string
-	mtlsHeader         string
-	mtlsAllow          string
-	trustedProxies     string
-	oidcIssuer         string
-	oidcClientID       string
-	oidcClientSecret   string
-	oidcRedirectURL    string
-	oidcAllowEmails    string
-	oidcAllowGroups    string
-	oidcAdminGroups    string
-	oidcGroupsClaim    string
-	oidcSelfService    bool
-	oidcDisplayName    string
-	corsOrigins        string
-	reflect            bool
-	acmeEnabled        bool
-	acmeBaseURL        string
-	acmeRequireEAB     bool
-	acmeDomains        string
-	acmeValidityDays   int
-	estEnabled         bool
-	estValidityDays    int
-	scepEnabled        bool
-	scepChallenge      string
-	scepValidityDays   int
-	backupDir          string
-	backupInterval     time.Duration
-	backupKeep         int
-	alertWebhook       string
-	alertWebhookSecret string
-	alertSlackWebhook  string
-	alertSlackToken    string
-	alertSlackChannel  string
-	alertSMTPHost      string
-	alertSMTPPort      int
-	alertSMTPUser      string
-	alertSMTPPass      string
-	alertSMTPFrom      string
-	alertSMTPTo        string
-	alertWindow        time.Duration
-	tsnetHostname      string
-	tsnetStateDir      string
-	tsnetAuthKey       string
-	tsnetEphemeral     bool
-	tsnetTLS           bool
-	tsnetFunnel        bool
-	maintainInterval   time.Duration
-	logFormat          string
-	temporalMode       string
-	temporalAddress    string
-	temporalNamespace  string
-	temporalDB         string
-	temporalPort       int
-	temporalTLSCert    string
-	temporalTLSKey     string
-	temporalTLSCA      string
+	configFile          string
+	configUsed          string
+	dbPath              string
+	listenAddr          string
+	publicAddr          string
+	otelEndpoint        string
+	otelInsecure        bool
+	tlsCert             string
+	tlsKey              string
+	passphraseFile      string
+	tpmDevice           string
+	tpmPassphraseBlob   string
+	adminPassword       string
+	mtlsHeader          string
+	mtlsAllow           string
+	trustedProxies      string
+	oidcIssuer          string
+	oidcClientID        string
+	oidcClientSecret    string
+	oidcRedirectURL     string
+	oidcAllowEmails     string
+	oidcAllowGroups     string
+	oidcAdminGroups     string
+	oidcGroupsClaim     string
+	oidcSelfService     bool
+	oidcDisplayName     string
+	corsOrigins         string
+	reflect             bool
+	acmeEnabled         bool
+	acmeBaseURL         string
+	acmeRequireEAB      bool
+	acmeDomains         string
+	acmeValidityDays    int
+	estEnabled          bool
+	estValidityDays     int
+	scepEnabled         bool
+	scepChallenge       string
+	scepValidityDays    int
+	backupDir           string
+	backupInterval      time.Duration
+	backupKeep          int
+	backupAgeRecipients string
+	alertWebhook        string
+	alertWebhookSecret  string
+	alertSlackWebhook   string
+	alertSlackToken     string
+	alertSlackChannel   string
+	alertSMTPHost       string
+	alertSMTPPort       int
+	alertSMTPUser       string
+	alertSMTPPass       string
+	alertSMTPFrom       string
+	alertSMTPTo         string
+	alertWindow         time.Duration
+	tsnetHostname       string
+	tsnetStateDir       string
+	tsnetAuthKey        string
+	tsnetEphemeral      bool
+	tsnetTLS            bool
+	tsnetFunnel         bool
+	maintainInterval    time.Duration
+	logFormat           string
+	temporalMode        string
+	temporalAddress     string
+	temporalNamespace   string
+	temporalDB          string
+	temporalPort        int
+	temporalTLSCert     string
+	temporalTLSKey      string
+	temporalTLSCA       string
 }
 
 var forbiddenSecretKeys = slices.Concat(
@@ -142,6 +143,7 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
 	pf.DurationVar(&c.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
 	pf.IntVar(&c.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
+	pf.StringVar(&c.backupAgeRecipients, "backup-age-recipients", "", "Comma-separated filippo.io/age recipients (age1..., age1pq1..., or ssh-ed25519) to encrypt automated SQLite backups")
 	pf.StringVar(&c.alertWebhook, "alert-webhook", "", "Generic JSON webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord)")
 	pf.StringVar(&c.alertWebhookSecret, "alert-webhook-secret", "", "Optional HMAC-SHA256 signing secret for --alert-webhook (or PIV_PKI_ALERT_WEBHOOK_SECRET)")
 	pf.StringVar(&c.alertSlackWebhook, "alert-slack-webhook", "", "Slack Incoming Webhook URL for expiry alerts (or PIV_PKI_ALERT_SLACK_WEBHOOK)")

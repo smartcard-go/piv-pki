@@ -116,3 +116,114 @@ func verifySlotAttestation(slotName string, spkiDER, leafDER []byte, chainDER []
 	}
 	return nil
 }
+
+// Yubico PIV attestation X.509 extension OIDs.
+var (
+	oidYubicoFirmware   = []int{1, 3, 6, 1, 4, 1, 41482, 3, 3}
+	oidYubicoSerial     = []int{1, 3, 6, 1, 4, 1, 41482, 3, 7}
+	oidYubicoPolicy     = []int{1, 3, 6, 1, 4, 1, 41482, 3, 8}
+	oidYubicoFormFactor = []int{1, 3, 6, 1, 4, 1, 41482, 3, 9}
+	oidYubicoFIPS       = []int{1, 3, 6, 1, 4, 1, 41482, 3, 10}
+)
+
+// AttestationInfo holds parsed hardware metadata from a PIV slot attestation certificate.
+type AttestationInfo struct {
+	Firmware    string `json:"firmware,omitempty"`
+	Serial      uint64 `json:"serial,omitempty"`
+	PINPolicy   string `json:"pin_policy,omitempty"`   // "never", "once", "always"
+	TouchPolicy string `json:"touch_policy,omitempty"` // "never", "always", "cached"
+	FormFactor  uint8  `json:"form_factor,omitempty"`
+	FIPS        bool   `json:"fips,omitempty"`
+}
+
+// ParseAttestationInfo extracts Yubico/PIV hardware attestation extensions from cert.
+func ParseAttestationInfo(cert *x509.Certificate) AttestationInfo {
+	var info AttestationInfo
+	if cert == nil {
+		return info
+	}
+	for _, ext := range cert.Extensions {
+		switch {
+		case ext.Id.Equal(oidYubicoFirmware) && len(ext.Value) >= 3:
+			info.Firmware = fmt.Sprintf("%d.%d.%d", ext.Value[0], ext.Value[1], ext.Value[2])
+		case ext.Id.Equal(oidYubicoSerial):
+			// ASN.1 INTEGER tag (0x02), length, big-endian value
+			if len(ext.Value) >= 3 && ext.Value[0] == 0x02 {
+				n := int(ext.Value[1])
+				if n > 0 && n <= 8 && 2+n <= len(ext.Value) {
+					var v uint64
+					for _, b := range ext.Value[2 : 2+n] {
+						v = (v << 8) | uint64(b)
+					}
+					info.Serial = v
+				}
+			}
+		case ext.Id.Equal(oidYubicoPolicy) && len(ext.Value) >= 2:
+			info.PINPolicy = parsePINPolicy(ext.Value[0])
+			info.TouchPolicy = parseTouchPolicy(ext.Value[1])
+		case ext.Id.Equal(oidYubicoFormFactor) && len(ext.Value) >= 1:
+			info.FormFactor = ext.Value[0]
+		case ext.Id.Equal(oidYubicoFIPS):
+			info.FIPS = true
+		}
+	}
+	return info
+}
+
+func parsePINPolicy(b byte) string {
+	switch b {
+	case 1:
+		return "never"
+	case 2:
+		return "once"
+	case 3:
+		return "always"
+	default:
+		return ""
+	}
+}
+
+func parseTouchPolicy(b byte) string {
+	switch b {
+	case 1:
+		return "never"
+	case 2:
+		return "always"
+	case 3:
+		return "cached"
+	default:
+		return ""
+	}
+}
+
+// VerifyAttestationPolicy checks that an attestation certificate satisfies
+// optional minimum PIN ("once" or "always") and touch ("cached" or "always") policies.
+func VerifyAttestationPolicy(info AttestationInfo, requirePIN, requireTouch string) error {
+	switch strings.ToLower(strings.TrimSpace(requirePIN)) {
+	case "", "none", "never":
+	case "once":
+		if info.PINPolicy != "once" && info.PINPolicy != "always" {
+			return fmt.Errorf("ca: attestation PIN policy %q does not meet minimum %q", info.PINPolicy, "once")
+		}
+	case "always":
+		if info.PINPolicy != "always" {
+			return fmt.Errorf("ca: attestation PIN policy %q does not meet minimum %q", info.PINPolicy, "always")
+		}
+	default:
+		return fmt.Errorf("ca: unknown required PIN policy %q", requirePIN)
+	}
+	switch strings.ToLower(strings.TrimSpace(requireTouch)) {
+	case "", "none", "never":
+	case "cached":
+		if info.TouchPolicy != "cached" && info.TouchPolicy != "always" {
+			return fmt.Errorf("ca: attestation touch policy %q does not meet minimum %q", info.TouchPolicy, "cached")
+		}
+	case "always":
+		if info.TouchPolicy != "always" {
+			return fmt.Errorf("ca: attestation touch policy %q does not meet minimum %q", info.TouchPolicy, "always")
+		}
+	default:
+		return fmt.Errorf("ca: unknown required touch policy %q", requireTouch)
+	}
+	return nil
+}

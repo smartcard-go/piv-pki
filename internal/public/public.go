@@ -76,8 +76,45 @@ func NewHandler(src Source) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if p == "ssh/user-ca.pub" || p == "ssh/host-ca.pub" || p == "ssh/known_hosts" {
+			servePublicSSHCA(w, r, src, p)
+			return
+		}
 		servePublicGet(w, r, src, p)
 	})
+}
+
+func servePublicSSHCA(w http.ResponseWriter, r *http.Request, src Source, p string) {
+	sshSrc, ok := src.(interface {
+		ListSSHAuthorities(ctx context.Context) ([]sqlcgen.SshAuthority, error)
+	})
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	auths, err := sshSrc.ListSSHAuthorities(r.Context())
+	if err != nil {
+		http.Error(w, "ssh authorities unavailable", http.StatusInternalServerError)
+		return
+	}
+	wantRole := "user"
+	if p == "ssh/host-ca.pub" || p == "ssh/known_hosts" {
+		wantRole = "host"
+	}
+	for i := range auths {
+		if auths[i].Role != wantRole {
+			continue
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		if p == "ssh/known_hosts" {
+			_, _ = w.Write([]byte("@cert-authority * " + auths[i].PublicKey + "\n"))
+		} else {
+			_, _ = w.Write([]byte(auths[i].PublicKey + "\n"))
+		}
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func serveQR(w http.ResponseWriter, r *http.Request, src Source, target string) {

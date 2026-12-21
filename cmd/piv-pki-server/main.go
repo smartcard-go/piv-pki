@@ -103,6 +103,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 		MTLSHeader:     cfg.mtlsHeader,
 		MTLSAllowedHex: splitCSV(cfg.mtlsAllow),
 	})
+	authMgr.SetCertVerifier(engine.VerifyMTLSClientCert)
 
 	if err := bootstrapAuthAndUnlock(ctx, cfg, engine, authMgr, log); err != nil {
 		return err

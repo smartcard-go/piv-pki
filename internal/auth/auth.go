@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -66,6 +67,10 @@ type Options struct {
 // returns the authenticated subject and role.
 type BearerVerifier func(ctx context.Context, rawToken string) (subject, role string, ok bool)
 
+// CertVerifier validates a direct TLS peer certificate (e.g. a PIV 9A client
+// certificate) against the CA's trust store and revocation table.
+type CertVerifier func(ctx context.Context, cert *x509.Certificate) (subject, role string, ok bool)
+
 // Manager provides authentication and token management backed by sqlcgen.Querier.
 type Manager struct {
 	q              sqlcgen.Querier
@@ -73,12 +78,19 @@ type Manager struct {
 	header         string
 	setupMu        sync.Mutex
 	bearerVerifier BearerVerifier
+	certVerifier   CertVerifier
 }
 
 // SetBearerVerifier registers an optional fallback verifier for bearer tokens
 // (e.g. OIDC JWTs from `piv-pki login --oidc`).
 func (m *Manager) SetBearerVerifier(v BearerVerifier) {
 	m.bearerVerifier = v
+}
+
+// SetCertVerifier registers a CA-backed mTLS client certificate verifier that
+// checks chain validity and revocation status on every request.
+func (m *Manager) SetCertVerifier(v CertVerifier) {
+	m.certVerifier = v
 }
 
 // New constructs an auth Manager.
@@ -295,8 +307,8 @@ func (m *Manager) AuthenticateWithRole(ctx context.Context, r *http.Request) (su
 			return subj, rle, true
 		}
 	}
-	if subj, ok := m.authenticateMTLS(r); ok {
-		return subj, RoleAdmin, true
+	if subj, rle, ok := m.authenticateMTLS(ctx, r); ok {
+		return subj, rle, true
 	}
 	return "", "", false
 }
@@ -330,24 +342,39 @@ func (m *Manager) authenticateBearer(ctx context.Context, hdr string, now time.T
 	return "", "", false
 }
 
-func (m *Manager) authenticateMTLS(r *http.Request) (string, bool) {
-	if len(m.allowed) == 0 {
-		return "", false
-	}
-	if m.header != "" {
+func (m *Manager) authenticateMTLS(ctx context.Context, r *http.Request) (subject, role string, ok bool) {
+	if m.header != "" && len(m.allowed) > 0 {
 		fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.Header.Get(m.header)), ":", ""))
 		if m.allowed[fp] && len(fp) >= 12 {
-			return "mtls:" + fp[:12], true
+			return "mtls:" + fp[:12], RoleAdmin, true
 		}
 	}
 	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
-		sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
-		fp := strings.ToUpper(hex.EncodeToString(sum[:]))
-		if m.allowed[fp] {
-			return "mtls:" + r.TLS.PeerCertificates[0].Subject.CommonName, true
-		}
+		return m.authenticatePeerCert(ctx, r.TLS.PeerCertificates[0])
 	}
-	return "", false
+	return "", "", false
+}
+
+func (m *Manager) authenticatePeerCert(ctx context.Context, peer *x509.Certificate) (subject, role string, ok bool) {
+	sum := sha256.Sum256(peer.Raw)
+	fp := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if m.certVerifier != nil {
+		subj, rle, valid := m.certVerifier(ctx, peer)
+		if !valid {
+			return "", "", false
+		}
+		if m.allowed[fp] {
+			rle = RoleAdmin
+		}
+		if rle == "" {
+			rle = RoleCardholder
+		}
+		return subj, rle, true
+	}
+	if m.allowed[fp] {
+		return "mtls:" + peer.Subject.CommonName, RoleAdmin, true
+	}
+	return "", "", false
 }
 
 func (m *Manager) checkSession(ctx context.Context, raw string, now time.Time) (subject, role string, ok bool) {

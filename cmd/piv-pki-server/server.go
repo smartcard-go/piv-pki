@@ -251,8 +251,9 @@ func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) 
 	}
 }
 
-func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
+func buildNotifier(cfg *serverConfig) (notify.Notifier, *notify.EmailNotifier, error) {
 	var list []notify.Notifier
+	var emailNotifier *notify.EmailNotifier
 	if strings.TrimSpace(cfg.alertWebhook) != "" {
 		var opts []notify.WebhookOption
 		if cfg.alertWebhookSecret != "" {
@@ -260,21 +261,21 @@ func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
 		}
 		wh, err := notify.NewWebhook(cfg.alertWebhook, opts...)
 		if err != nil {
-			return nil, fmt.Errorf("init alert webhook: %w", err)
+			return nil, nil, fmt.Errorf("init alert webhook: %w", err)
 		}
 		list = append(list, wh)
 	}
 	if strings.TrimSpace(cfg.alertSlackWebhook) != "" {
 		sw, err := notify.NewSlackWebhook(cfg.alertSlackWebhook, nil)
 		if err != nil {
-			return nil, fmt.Errorf("init Slack webhook: %w", err)
+			return nil, nil, fmt.Errorf("init Slack webhook: %w", err)
 		}
 		list = append(list, sw)
 	}
 	if strings.TrimSpace(cfg.alertSlackToken) != "" || strings.TrimSpace(cfg.alertSlackChannel) != "" {
 		sb, err := notify.NewSlackBot(cfg.alertSlackToken, cfg.alertSlackChannel)
 		if err != nil {
-			return nil, fmt.Errorf("init Slack bot: %w", err)
+			return nil, nil, fmt.Errorf("init Slack bot: %w", err)
 		}
 		list = append(list, sb)
 	}
@@ -288,15 +289,16 @@ func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
 			To:       splitCSV(cfg.alertSMTPTo),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("init SMTP email notifier: %w", err)
+			return nil, nil, fmt.Errorf("init SMTP email notifier: %w", err)
 		}
+		emailNotifier = em
 		list = append(list, em)
 	}
-	return notify.Multi(list...), nil
+	return notify.Multi(list...), emailNotifier, nil
 }
 
 func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, log *slog.Logger) (workflow.Runner, error) {
-	notifier, err := buildNotifier(cfg)
+	notifier, emailNotifier, err := buildNotifier(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -304,21 +306,23 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, notifier, log), nil
 	}
 	return workflow.Start(ctx, &workflow.Config{
-		Mode:             cfg.temporalMode,
-		Address:          cfg.temporalAddress,
-		Namespace:        cfg.temporalNamespace,
-		DBPath:           cfg.resolvedTemporalDB(),
-		FrontendPort:     cfg.temporalPort,
-		TLSCert:          cfg.temporalTLSCert,
-		TLSKey:           cfg.temporalTLSKey,
-		TLSCA:            cfg.temporalTLSCA,
-		MaintainInterval: cfg.maintainInterval,
-		DB:               sqldb,
-		BackupDir:        cfg.backupDir,
-		BackupInterval:   cfg.backupInterval,
-		BackupKeep:       cfg.backupKeep,
-		Notifier:         notifier,
-		AlertWindow:      cfg.alertWindow,
+		Mode:                cfg.temporalMode,
+		Address:             cfg.temporalAddress,
+		Namespace:           cfg.temporalNamespace,
+		DBPath:              cfg.resolvedTemporalDB(),
+		FrontendPort:        cfg.temporalPort,
+		TLSCert:             cfg.temporalTLSCert,
+		TLSKey:              cfg.temporalTLSKey,
+		TLSCA:               cfg.temporalTLSCA,
+		MaintainInterval:    cfg.maintainInterval,
+		DB:                  sqldb,
+		BackupDir:           cfg.backupDir,
+		BackupInterval:      cfg.backupInterval,
+		BackupKeep:          cfg.backupKeep,
+		BackupAgeRecipients: splitCSV(cfg.backupAgeRecipients),
+		Notifier:            notifier,
+		EmailNotifier:       emailNotifier,
+		AlertWindow:         cfg.alertWindow,
 	}, engine, log)
 }
 
