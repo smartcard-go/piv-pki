@@ -10,8 +10,8 @@ codegen:
 	buf generate --template buf.gen.yaml
 
 web:
-	pnpm --dir web install --frozen-lockfile
-	pnpm --dir web build
+	npm --prefix web ci
+	npm --prefix web run build
 
 build:
 	CGO_ENABLED=0 go build -o piv-pki ./cmd/piv-pki

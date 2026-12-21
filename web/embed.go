@@ -67,7 +67,7 @@ func Handler() http.Handler {
 func serveIndex(w http.ResponseWriter, sub fs.FS) {
 	data, err := fs.ReadFile(sub, "index.html")
 	if err != nil {
-		http.Error(w, "web UI not built (run: pnpm --dir web build)", http.StatusNotFound)
+		http.Error(w, "web UI not built (run: npm --prefix web run build)", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
