@@ -14,62 +14,66 @@ import (
 )
 
 type serverConfig struct {
-	configFile        string
-	configUsed        string
-	dbPath            string
-	listenAddr        string
-	publicAddr        string
-	otelEndpoint      string
-	otelInsecure      bool
-	tlsCert           string
-	tlsKey            string
-	passphraseFile    string
-	tpmDevice         string
-	tpmPassphraseBlob string
-	adminPassword     string
-	mtlsHeader        string
-	mtlsAllow         string
-	trustedProxies    string
-	oidcIssuer        string
-	oidcClientID      string
-	oidcClientSecret  string
-	oidcRedirectURL   string
-	oidcAllowEmails   string
-	oidcAllowGroups   string
-	oidcAdminGroups   string
-	oidcGroupsClaim   string
-	oidcSelfService   bool
-	oidcDisplayName   string
-	corsOrigins       string
-	reflect           bool
-	acmeEnabled       bool
-	acmeBaseURL       string
-	acmeRequireEAB    bool
-	acmeDomains       string
-	acmeValidityDays  int
-	estEnabled        bool
-	estValidityDays   int
-	backupDir         string
-	backupInterval    time.Duration
-	backupKeep        int
-	alertWebhook      string
-	alertWindow       time.Duration
-	tsnetHostname     string
-	tsnetStateDir     string
-	tsnetAuthKey      string
-	tsnetEphemeral    bool
-	tsnetTLS          bool
-	tsnetFunnel       bool
-	maintainInterval  time.Duration
-	logFormat         string
-	temporalMode      string
-	temporalAddress   string
-	temporalNamespace string
-	temporalDB        string
-	temporalPort      int
-	temporalTLSCert   string
-	temporalTLSKey    string
-	temporalTLSCA     string
+	configFile         string
+	configUsed         string
+	dbPath             string
+	listenAddr         string
+	publicAddr         string
+	otelEndpoint       string
+	otelInsecure       bool
+	tlsCert            string
+	tlsKey             string
+	passphraseFile     string
+	tpmDevice          string
+	tpmPassphraseBlob  string
+	adminPassword      string
+	mtlsHeader         string
+	mtlsAllow          string
+	trustedProxies     string
+	oidcIssuer         string
+	oidcClientID       string
+	oidcClientSecret   string
+	oidcRedirectURL    string
+	oidcAllowEmails    string
+	oidcAllowGroups    string
+	oidcAdminGroups    string
+	oidcGroupsClaim    string
+	oidcSelfService    bool
+	oidcDisplayName    string
+	corsOrigins        string
+	reflect            bool
+	acmeEnabled        bool
+	acmeBaseURL        string
+	acmeRequireEAB     bool
+	acmeDomains        string
+	acmeValidityDays   int
+	estEnabled         bool
+	estValidityDays    int
+	backupDir          string
+	backupInterval     time.Duration
+	backupKeep         int
+	alertWebhook       string
+	alertWebhookSecret string
+	alertSlackWebhook  string
+	alertSlackToken    string
+	alertSlackChannel  string
+	alertWindow        time.Duration
+	tsnetHostname      string
+	tsnetStateDir      string
+	tsnetAuthKey       string
+	tsnetEphemeral     bool
+	tsnetTLS           bool
+	tsnetFunnel        bool
+	maintainInterval   time.Duration
+	logFormat          string
+	temporalMode       string
+	temporalAddress    string
+	temporalNamespace  string
+	temporalDB         string
+	temporalPort       int
+	temporalTLSCert    string
+	temporalTLSKey     string
+	temporalTLSCA      string
 }
 
 var forbiddenSecretKeys = slices.Concat(
@@ -79,6 +83,9 @@ var forbiddenSecretKeys = slices.Concat(
 		"admin-password", "admin_password",
 		"tsnet-authkey", "tsnet_authkey",
 		"oidc-client-secret", "oidc_client_secret",
+		"alert-webhook-secret", "alert_webhook_secret",
+		"alert-slack-webhook", "alert_slack_webhook",
+		"alert-slack-token", "alert_slack_token",
 	},
 )
 
@@ -121,7 +128,11 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
 	pf.DurationVar(&c.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
 	pf.IntVar(&c.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
-	pf.StringVar(&c.alertWebhook, "alert-webhook", "", "Webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord/Slack)")
+	pf.StringVar(&c.alertWebhook, "alert-webhook", "", "Generic JSON webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord)")
+	pf.StringVar(&c.alertWebhookSecret, "alert-webhook-secret", "", "Optional HMAC-SHA256 signing secret for --alert-webhook (or PIV_PKI_ALERT_WEBHOOK_SECRET)")
+	pf.StringVar(&c.alertSlackWebhook, "alert-slack-webhook", "", "Slack Incoming Webhook URL for expiry alerts (or PIV_PKI_ALERT_SLACK_WEBHOOK)")
+	pf.StringVar(&c.alertSlackToken, "alert-slack-token", "", "Slack Bot OAuth token (xoxb-...) for expiry alerts (or PIV_PKI_ALERT_SLACK_TOKEN)")
+	pf.StringVar(&c.alertSlackChannel, "alert-slack-channel", "", "Slack channel ID or name for --alert-slack-token alerts (e.g. #pki-alerts)")
 	pf.DurationVar(&c.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
 	pf.StringVar(&c.tsnetHostname, "tsnet-hostname", "", "Tailscale tsnet node hostname (empty = disabled; serves Admin API over Tailscale)")
 	pf.StringVar(&c.tsnetStateDir, "tsnet-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
@@ -184,6 +195,8 @@ func (c *serverConfig) configCmd() *cobra.Command {
 			s.Row("EST enabled", strconv.FormatBool(c.estEnabled))
 			s.Row("Backup dir", cmpOr(c.backupDir, "(disabled)"))
 			s.Row("Alert webhook", cmpOr(c.alertWebhook, "(disabled)"))
+			s.Row("Alert Slack webhook", strconv.FormatBool(c.alertSlackWebhook != ""))
+			s.Row("Alert Slack bot", strconv.FormatBool(c.alertSlackToken != "" && c.alertSlackChannel != ""))
 			s.Row("Temporal mode", c.temporalMode)
 			switch c.temporalMode {
 			case "external":
@@ -275,6 +288,16 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.backupInterval = v.GetDuration("backup-interval")
 	c.backupKeep = v.GetInt("backup-keep")
 	c.alertWebhook = v.GetString("alert-webhook")
+	if c.alertWebhookSecret == "" {
+		c.alertWebhookSecret = os.Getenv("PIV_PKI_ALERT_WEBHOOK_SECRET")
+	}
+	if c.alertSlackWebhook == "" {
+		c.alertSlackWebhook = os.Getenv("PIV_PKI_ALERT_SLACK_WEBHOOK")
+	}
+	if c.alertSlackToken == "" {
+		c.alertSlackToken = os.Getenv("PIV_PKI_ALERT_SLACK_TOKEN")
+	}
+	c.alertSlackChannel = v.GetString("alert-slack-channel")
 	c.alertWindow = v.GetDuration("alert-window")
 	c.tsnetHostname = v.GetString("tsnet-hostname")
 	c.tsnetStateDir = v.GetString("tsnet-state-dir")

@@ -12,32 +12,35 @@ import (
 	"strings"
 	"time"
 
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/notify"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
 )
 
 // Config controls how piv-pki-server connects to Temporal.
 type Config struct {
-	Mode             string        // "embedded", "external", or "off"
-	Address          string        // external frontend address (e.g. "127.0.0.1:7233")
-	Namespace        string        // default "default"
-	DBPath           string        // SQLite DB path for embedded mode
-	FrontendPort     int           // optional gRPC port for embedded mode (0 = ephemeral)
-	TLSCert          string        // optional client TLS cert for external mode
-	TLSKey           string        // optional client TLS key for external mode
-	TLSCA            string        // optional root CA cert for external mode
-	MaintainInterval time.Duration // periodic maintenance schedule interval
-	DB               *sql.DB       // SQLite handle for online BackupWorkflow
-	BackupDir        string        // optional directory for automated SQLite backups
-	BackupInterval   time.Duration // default 24h
-	BackupKeep       int           // default 7
-	AlertWebhook     string        // optional webhook URL for expiry notifications
-	AlertWindow      time.Duration // default 14d
+	Mode             string          // "embedded", "external", or "off"
+	Address          string          // external frontend address (e.g. "127.0.0.1:7233")
+	Namespace        string          // default "default"
+	DBPath           string          // SQLite DB path for embedded mode
+	FrontendPort     int             // optional gRPC port for embedded mode (0 = ephemeral)
+	TLSCert          string          // optional client TLS cert for external mode
+	TLSKey           string          // optional client TLS key for external mode
+	TLSCA            string          // optional root CA cert for external mode
+	MaintainInterval time.Duration   // periodic maintenance schedule interval
+	DB               *sql.DB         // SQLite handle for online BackupWorkflow
+	BackupDir        string          // optional directory for automated SQLite backups
+	BackupInterval   time.Duration   // default 24h
+	BackupKeep       int             // default 7
+	Notifier         notify.Notifier // optional notifier (webhook, Slack, multi) for expiry alerts
+	AlertWebhook     string          // legacy fallback webhook URL when Notifier is nil
+	AlertWindow      time.Duration   // default 14d
 }
 
 // Runtime owns the optional embedded Temporal server, SDK client, and worker.
@@ -120,11 +123,14 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 	w.RegisterWorkflow(RotateOCSPWorkflow)
 	w.RegisterWorkflow(BackupWorkflow)
 	w.RegisterWorkflow(AlertExpiringWorkflow)
+	w.RegisterWorkflow(AuditVerifyWorkflow)
+	w.RegisterWorkflow(NotifyWorkflow)
 	w.RegisterActivity(&Activities{
 		Engine:       engine,
 		DB:           cfg.DB,
 		BackupDir:    cfg.BackupDir,
 		BackupKeep:   cfg.BackupKeep,
+		Notifier:     cfg.Notifier,
 		AlertWebhook: cfg.AlertWebhook,
 		AlertWindow:  cfg.AlertWindow,
 	})
@@ -138,6 +144,9 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 	if err := ensureSchedule(ctx, c, MaintainScheduleID, "piv-pki-maintain-run", MaintainWorkflow, interval); err != nil {
 		log.WarnContext(ctx, "failed to ensure Temporal maintenance schedule", "err", err)
 	}
+	if err := ensureSchedule(ctx, c, AuditVerifyScheduleID, "piv-pki-audit-verify-run", AuditVerifyWorkflow, 24*time.Hour); err != nil {
+		log.WarnContext(ctx, "failed to ensure Temporal audit-verify schedule", "err", err)
+	}
 	if cfg.BackupDir != "" && cfg.DB != nil {
 		bInt := cfg.BackupInterval
 		if bInt <= 0 {
@@ -147,7 +156,7 @@ func Start(ctx context.Context, cfg *Config, engine *ca.Engine, log *slog.Logger
 			log.WarnContext(ctx, "failed to ensure Temporal backup schedule", "err", err)
 		}
 	}
-	if cfg.AlertWebhook != "" {
+	if cfg.Notifier != nil || cfg.AlertWebhook != "" {
 		if err := ensureSchedule(ctx, c, AlertScheduleID, "piv-pki-alert-run", AlertExpiringWorkflow, 12*time.Hour); err != nil {
 			log.WarnContext(ctx, "failed to ensure Temporal alert schedule", "err", err)
 		}
@@ -210,13 +219,29 @@ func ensureSchedule(ctx context.Context, c client.Client, scheduleID, workflowID
 			Workflow:  wf,
 			TaskQueue: TaskQueue,
 		},
+		Overlap:       enumspb.SCHEDULE_OVERLAP_POLICY_SKIP,
+		CatchupWindow: 24 * time.Hour,
 	})
-	if err != nil && !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, temporal.ErrScheduleAlreadyRunning) {
 		if _, ok := errors.AsType[*serviceerror.AlreadyExists](err); !ok {
 			return err
 		}
 	}
-	return nil
+	// Sync interval and catchup policy if the schedule already survived a reboot.
+	handle := sc.GetHandle(ctx, scheduleID)
+	return handle.Update(ctx, client.ScheduleUpdateOptions{
+		DoUpdate: func(in client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
+			in.Description.Schedule.Spec = &client.ScheduleSpec{
+				Intervals: []client.ScheduleIntervalSpec{{Every: interval}},
+			}
+			in.Description.Schedule.Policy.Overlap = enumspb.SCHEDULE_OVERLAP_POLICY_SKIP
+			in.Description.Schedule.Policy.CatchupWindow = 24 * time.Hour
+			return &client.ScheduleUpdate{Schedule: &in.Description.Schedule}, nil
+		},
+	})
 }
 
 func loadClientTLS(certPath, keyPath, caPath string) (*tls.Config, error) {

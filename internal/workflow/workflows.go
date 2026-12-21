@@ -4,12 +4,9 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"time"
 
@@ -17,6 +14,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/smartcard-go/piv-pki/internal/ca"
+	"github.com/smartcard-go/piv-pki/internal/notify"
 )
 
 const (
@@ -26,8 +24,10 @@ const (
 	MaintainScheduleID = "piv-pki-maintain"
 	// BackupScheduleID is the Temporal schedule ID for automated SQLite backups.
 	BackupScheduleID = "piv-pki-backup"
-	// AlertScheduleID is the Temporal schedule ID for expiry webhook alerts.
+	// AlertScheduleID is the Temporal schedule ID for expiry alerts.
 	AlertScheduleID = "piv-pki-alerts"
+	// AuditVerifyScheduleID is the Temporal schedule ID for periodic audit hash-chain verification.
+	AuditVerifyScheduleID = "piv-pki-audit-verify"
 )
 
 // Activities exposes CA engine operations as Temporal activities.
@@ -36,8 +36,23 @@ type Activities struct {
 	DB           *sql.DB
 	BackupDir    string
 	BackupKeep   int
-	AlertWebhook string
+	Notifier     notify.Notifier
+	AlertWebhook string // legacy fallback when Notifier is nil
 	AlertWindow  time.Duration
+}
+
+func (a *Activities) resolveNotifier() (notify.Notifier, bool, error) {
+	if a.Notifier != nil {
+		return a.Notifier, true, nil
+	}
+	if a.AlertWebhook != "" {
+		wh, err := notify.NewWebhook(a.AlertWebhook)
+		if err != nil {
+			return nil, false, err
+		}
+		return wh, true, nil
+	}
+	return nil, false, nil
 }
 
 // Maintain prunes expired sessions, rotates expiring OCSP responder certs,
@@ -71,40 +86,69 @@ func (a *Activities) Backup(ctx context.Context) error {
 }
 
 // AlertExpiring checks for certificates and PIV cards expiring within
-// AlertWindow and POSTs a JSON summary to AlertWebhook.
+// AlertWindow and delivers an alert through the configured Notifier.
 func (a *Activities) AlertExpiring(ctx context.Context) error {
-	if a.AlertWebhook == "" {
-		return nil
+	n, ok, err := a.resolveNotifier()
+	if err != nil || !ok {
+		return err
 	}
 	items, err := a.Engine.ExpiringItems(ctx, a.AlertWindow)
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	payload, err := json.Marshal(map[string]any{
-		"source":   "piv-pki",
-		"count":    len(items),
-		"expiring": items,
-		"sent_at":  time.Now().UTC().Format(time.RFC3339),
-	})
+	notifyItems := make([]notify.Item, 0, len(items))
+	for _, it := range items {
+		notifyItems = append(notifyItems, notify.Item{
+			Kind:      it.Kind,
+			ID:        it.ID,
+			Subject:   it.Label,
+			ExpiresAt: it.ExpiresAt,
+		})
+	}
+	ev := &notify.Event{
+		Source:   "piv-pki",
+		Title:    fmt.Sprintf("piv-pki: %d item(s) expiring soon", len(items)),
+		Summary:  fmt.Sprintf("%d certificate(s) or PIV card(s) expire within %s.", len(items), a.AlertWindow),
+		Severity: "warning",
+		SentAt:   time.Now().UTC(),
+		Count:    len(items),
+		Expiring: notifyItems,
+	}
+	return n.Send(ctx, ev)
+}
+
+// VerifyAuditChain verifies the SHA-256 hash chain over audit_logs and sends a
+// critical alert through the configured Notifier if tampering is detected.
+func (a *Activities) VerifyAuditChain(ctx context.Context) error {
+	rep, err := a.Engine.VerifyAuditChain(ctx)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.AlertWebhook, bytes.NewReader(payload))
-	if err != nil {
+	if rep.Valid {
+		return nil
+	}
+	n, ok, nErr := a.resolveNotifier()
+	if nErr != nil || !ok {
+		return fmt.Errorf("audit chain integrity failure at id %d: %s", rep.BrokenAtID, rep.Message)
+	}
+	ev := &notify.Event{
+		Source:   "piv-pki",
+		Title:    "piv-pki: CRITICAL audit log integrity failure",
+		Summary:  fmt.Sprintf("Audit hash chain verification failed at entry #%d: %s", rep.BrokenAtID, rep.Message),
+		Severity: "critical",
+		SentAt:   time.Now().UTC(),
+		Count:    1,
+	}
+	return n.Send(ctx, ev)
+}
+
+// Notify delivers an arbitrary alert event through the configured Notifier.
+func (a *Activities) Notify(ctx context.Context, ev *notify.Event) error {
+	n, ok, err := a.resolveNotifier()
+	if err != nil || !ok {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Title", fmt.Sprintf("piv-pki: %d item(s) expiring soon", len(items)))
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("alert webhook: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("alert webhook HTTP %d", resp.StatusCode)
-	}
-	return nil
+	return n.Send(ctx, ev)
 }
 
 func defaultActivityOptions() workflow.ActivityOptions {
@@ -147,9 +191,24 @@ func BackupWorkflow(ctx workflow.Context) error {
 	return workflow.ExecuteActivity(ctx, a.Backup).Get(ctx, nil)
 }
 
-// AlertExpiringWorkflow checks for expiring certs/cards and notifies via webhook.
+// AlertExpiringWorkflow checks for expiring certs/cards and notifies via Notifier.
 func AlertExpiringWorkflow(ctx workflow.Context) error {
 	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions())
 	var a *Activities
 	return workflow.ExecuteActivity(ctx, a.AlertExpiring).Get(ctx, nil)
+}
+
+// AuditVerifyWorkflow durably verifies the SHA-256 audit log hash chain and
+// alerts on tampering.
+func AuditVerifyWorkflow(ctx workflow.Context) error {
+	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions())
+	var a *Activities
+	return workflow.ExecuteActivity(ctx, a.VerifyAuditChain).Get(ctx, nil)
+}
+
+// NotifyWorkflow durably delivers a notification event with automatic retries.
+func NotifyWorkflow(ctx workflow.Context, ev *notify.Event) error {
+	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions())
+	var a *Activities
+	return workflow.ExecuteActivity(ctx, a.Notify, ev).Get(ctx, nil)
 }

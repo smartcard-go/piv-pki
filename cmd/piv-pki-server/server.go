@@ -19,6 +19,7 @@ import (
 	"github.com/smartcard-go/piv-pki/internal/auth"
 	"github.com/smartcard-go/piv-pki/internal/ca"
 	"github.com/smartcard-go/piv-pki/internal/keystore"
+	"github.com/smartcard-go/piv-pki/internal/notify"
 	"github.com/smartcard-go/piv-pki/internal/public"
 	"github.com/smartcard-go/piv-pki/internal/telemetry"
 	"github.com/smartcard-go/piv-pki/internal/tlsconfig"
@@ -235,9 +236,43 @@ func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) 
 	}
 }
 
+func buildNotifier(cfg *serverConfig) (notify.Notifier, error) {
+	var list []notify.Notifier
+	if strings.TrimSpace(cfg.alertWebhook) != "" {
+		var opts []notify.WebhookOption
+		if cfg.alertWebhookSecret != "" {
+			opts = append(opts, notify.WithWebhookSecret(cfg.alertWebhookSecret))
+		}
+		wh, err := notify.NewWebhook(cfg.alertWebhook, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("init alert webhook: %w", err)
+		}
+		list = append(list, wh)
+	}
+	if strings.TrimSpace(cfg.alertSlackWebhook) != "" {
+		sw, err := notify.NewSlackWebhook(cfg.alertSlackWebhook, nil)
+		if err != nil {
+			return nil, fmt.Errorf("init Slack webhook: %w", err)
+		}
+		list = append(list, sw)
+	}
+	if strings.TrimSpace(cfg.alertSlackToken) != "" || strings.TrimSpace(cfg.alertSlackChannel) != "" {
+		sb, err := notify.NewSlackBot(cfg.alertSlackToken, cfg.alertSlackChannel)
+		if err != nil {
+			return nil, fmt.Errorf("init Slack bot: %w", err)
+		}
+		list = append(list, sb)
+	}
+	return notify.Multi(list...), nil
+}
+
 func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engine, sqldb *sql.DB, log *slog.Logger) (workflow.Runner, error) {
 	if strings.EqualFold(cfg.temporalMode, "off") {
 		return workflow.StartLocal(ctx, engine, cfg.maintainInterval, log), nil
+	}
+	notifier, err := buildNotifier(cfg)
+	if err != nil {
+		return nil, err
 	}
 	return workflow.Start(ctx, &workflow.Config{
 		Mode:             cfg.temporalMode,
@@ -253,7 +288,7 @@ func startWorkflowRunner(ctx context.Context, cfg *serverConfig, engine *ca.Engi
 		BackupDir:        cfg.backupDir,
 		BackupInterval:   cfg.backupInterval,
 		BackupKeep:       cfg.backupKeep,
-		AlertWebhook:     cfg.alertWebhook,
+		Notifier:         notifier,
 		AlertWindow:      cfg.alertWindow,
 	}, engine, log)
 }
