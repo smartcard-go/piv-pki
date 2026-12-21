@@ -26,11 +26,11 @@ type tsnetInstance struct {
 }
 
 func (c *serverConfig) resolvedTSNetDir() string {
-	if strings.TrimSpace(c.tsnetStateDir) != "" {
-		return c.tsnetStateDir
+	if strings.TrimSpace(c.adminTailscaleState) != "" {
+		return c.adminTailscaleState
 	}
 	if c.dbPath == ":memory:" {
-		return filepath.Join(os.TempDir(), "piv-pki-tsnet-"+c.tsnetHostname)
+		return filepath.Join(os.TempDir(), "piv-pki-tsnet-"+c.adminTailscale)
 	}
 	return filepath.Join(filepath.Dir(c.dbPath), "tsnet")
 }
@@ -40,16 +40,16 @@ func startTSNet(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*tsne
 	if mkErr := os.MkdirAll(stateDir, 0o700); mkErr != nil {
 		return nil, fmt.Errorf("tsnet: mkdir %s: %w", stateDir, mkErr)
 	}
-	authKey := strings.TrimSpace(cfg.tsnetAuthKey)
+	authKey := strings.TrimSpace(cfg.adminTailscaleAuthKey)
 	if authKey == "" {
 		authKey = strings.TrimSpace(os.Getenv("TS_AUTHKEY"))
 	}
 
 	tsSrv := &tsnet.Server{
-		Hostname:  strings.TrimSpace(cfg.tsnetHostname),
+		Hostname:  strings.TrimSpace(cfg.adminTailscale),
 		Dir:       stateDir,
 		AuthKey:   authKey,
-		Ephemeral: cfg.tsnetEphemeral,
+		Ephemeral: cfg.adminTailscaleEphem,
 		UserLogf: func(format string, args ...any) {
 			log.InfoContext(ctx, fmt.Sprintf(format, args...), "component", "tsnet")
 		},
@@ -73,9 +73,9 @@ func startTSNet(ctx context.Context, cfg *serverConfig, log *slog.Logger) (*tsne
 
 	var ln net.Listener
 	switch {
-	case cfg.tsnetFunnel:
+	case cfg.adminTailscaleFunnel:
 		ln, err = tsSrv.ListenFunnel("tcp", ":443")
-	case cfg.tsnetTLS:
+	case cfg.adminTailscaleTLS:
 		ln, err = tsSrv.Listen("tcp", ":443")
 		if err == nil {
 			// Use our TLS 1.3 + Go 1.27.5 PQC server config backed by Tailscale's

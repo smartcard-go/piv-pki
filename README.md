@@ -24,15 +24,15 @@ A personal and homelab **PIV Certification Authority** implementing **FIPS 201-3
 - **Authentication & Access Control**:
   - Admin password (Argon2id), **Passkeys (WebAuthn/FIDO2)**, **OpenID Connect (OIDC)** with PKCE S256 + group/email role mapping + Cardholder Self-Service Portal, and mTLS.
   - **CLI Login**: `piv-pki login` (opens browser via `pkg/browser`, stores revocable API token in OS keyring with `0600` fallback) and `piv-pki login --oidc` (native OIDC PKCE + `refresh_token` auto-refresh + server-side JWKS JWT bearer verification).
-  - **Tailscale `tsnet` + `tsidp`**: Built-in `--tsnet-hostname` serves the Admin UI/API over automatic Tailscale HTTPS and routes `.ts.net` OIDC issuers (such as `tailscale/tsidp`) over `tsnet`.
+  - **Tailscale `tsnet` + `tsidp`**: Mutually exclusive `--admin-listen` (local interface) vs `--admin-tailscale` (automatic Tailscale HTTPS only, zero host admin port) with `.ts.net` OIDC routing for `tailscale/tsidp`.
 - **Key Protection & Security**:
   - CA keys encrypted at rest with PBES2 (PBKDF2-HMAC-SHA-256 + AES-256-CBC); unlocked passphrase sealed in a `memguard` encrypted memory enclave.
   - **TPM 2.0**: Pure-Go `piv-pki-server tpm seal` for unattended boot unlock (`--tpm-passphrase-blob`) and standard `TSS2 PRIVATE KEY` PEM hardware-backed ECDSA signing (`go-tpm-keyfiles`).
   - Tamper-evident **SHA-256 hash-chained Audit Log** with one-click integrity verification in the Web UI and daily automated verification on Temporal.
-  - Strict hash-based CSP (no `'unsafe-inline'` in `script-src`), Go stdlib CSRF protection, `--trusted-proxies`, and per-IP rate limiting.
+  - Strict hash-based CSP (no `'unsafe-inline'` in `script-src`), Go stdlib CSRF protection, `--trusted-proxies`, per-IP rate limiting on both admin & public servers, OCSP caching, `--public-minimal` RFC 5280 mode, and post-quantum `age` backups.
 - **Durable Operations & Observability**:
   - **Temporal Workflows** (embedded SQLite or external cluster) with reboot-durable schedules (`piv-pki-maintain`, `piv-pki-backup`, `piv-pki-alerts`, `piv-pki-audit-verify`) and retryable `NotifyWorkflow`.
-  - **Notifications**: Composable `Notifier` supporting **Slack** (Incoming Webhooks & Bot API via `slack-go/slack`), **SMTP Email** (`wneessen/go-mail`), and **HMAC-SHA256 signed JSON webhooks** (`ntfy`/Discord/custom). Test anytime with `piv-pki notify test` or Settings UI.
+  - **Notifications**: Composable `Notifier` supporting **Slack** (Incoming Webhooks & Bot API via `slack-go/slack`), **SMTP Email** (`wneessen/go-mail`, including per-cardholder expiry reminders), and **HMAC-SHA256 signed JSON webhooks** (`ntfy`/Discord/custom). Test anytime with `piv-pki notify test` or Settings UI.
   - **OpenTelemetry OTLP**: Traces and metrics (`--otel-endpoint`).
 
 ## Quick Start
@@ -44,12 +44,22 @@ See [contrib/compose.yaml](contrib/compose.yaml) for a ready-to-run stack pairin
 ### Running `piv-pki-server` directly
 
 ```bash
+# Local admin interface mode:
 piv-pki-server \
   --db /var/lib/piv-pki/piv-pki.db \
-  --listen 127.0.0.1:8443 \
-  --public-listen :8080 \
+  --admin-listen 127.0.0.1:8443 \
+  --public-listen 127.0.0.1:8080 \
+  --public-minimal \
   --backup-dir /var/lib/piv-pki/backups \
   --acme --est
+
+# Or exclusively on Tailscale (zero local admin port opened):
+piv-pki-server \
+  --db /var/lib/piv-pki/piv-pki.db \
+  --admin-tailscale pki \
+  --public-listen 127.0.0.1:8080 \
+  --public-minimal \
+  --trusted-proxies 127.0.0.1/32
 ```
 
 ### Authenticating and enrolling a PIV card

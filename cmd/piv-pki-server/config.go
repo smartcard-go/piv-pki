@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"os"
 	"slices"
@@ -14,76 +15,78 @@ import (
 )
 
 type serverConfig struct {
-	configFile          string
-	configUsed          string
-	dbPath              string
-	listenAddr          string
-	publicAddr          string
-	otelEndpoint        string
-	otelInsecure        bool
-	tlsCert             string
-	tlsKey              string
-	passphraseFile      string
-	tpmDevice           string
-	tpmPassphraseBlob   string
-	adminPassword       string
-	mtlsHeader          string
-	mtlsAllow           string
-	trustedProxies      string
-	oidcIssuer          string
-	oidcClientID        string
-	oidcClientSecret    string
-	oidcRedirectURL     string
-	oidcAllowEmails     string
-	oidcAllowGroups     string
-	oidcAdminGroups     string
-	oidcGroupsClaim     string
-	oidcSelfService     bool
-	oidcDisplayName     string
-	corsOrigins         string
-	reflect             bool
-	acmeEnabled         bool
-	acmeBaseURL         string
-	acmeRequireEAB      bool
-	acmeDomains         string
-	acmeValidityDays    int
-	estEnabled          bool
-	estValidityDays     int
-	scepEnabled         bool
-	scepChallenge       string
-	scepValidityDays    int
-	backupDir           string
-	backupInterval      time.Duration
-	backupKeep          int
-	backupAgeRecipients string
-	alertWebhook        string
-	alertWebhookSecret  string
-	alertSlackWebhook   string
-	alertSlackToken     string
-	alertSlackChannel   string
-	alertSMTPHost       string
-	alertSMTPPort       int
-	alertSMTPUser       string
-	alertSMTPPass       string
-	alertSMTPFrom       string
-	alertSMTPTo         string
-	alertWindow         time.Duration
-	tsnetHostname       string
-	tsnetStateDir       string
-	tsnetAuthKey        string
-	tsnetEphemeral      bool
-	tsnetTLS            bool
-	tsnetFunnel         bool
-	maintainInterval    time.Duration
-	logFormat           string
-	temporalMode        string
-	temporalAddress     string
-	temporalNamespace   string
-	temporalDB          string
-	temporalPort        int
-	temporalTLSCert     string
-	temporalTLSKey      string
-	temporalTLSCA       string
+	configFile            string
+	configUsed            string
+	dbPath                string
+	adminListen           string
+	adminTailscale        string
+	adminTailscaleState   string
+	adminTailscaleAuthKey string
+	adminTailscaleEphem   bool
+	adminTailscaleTLS     bool
+	adminTailscaleFunnel  bool
+	publicAddr            string
+	publicMinimal         bool
+	publicSCEP            bool
+	otelEndpoint          string
+	otelInsecure          bool
+	tlsCert               string
+	tlsKey                string
+	passphraseFile        string
+	tpmDevice             string
+	tpmPassphraseBlob     string
+	adminPassword         string
+	mtlsHeader            string
+	mtlsAllow             string
+	trustedProxies        string
+	oidcIssuer            string
+	oidcClientID          string
+	oidcClientSecret      string
+	oidcRedirectURL       string
+	oidcAllowEmails       string
+	oidcAllowGroups       string
+	oidcAdminGroups       string
+	oidcGroupsClaim       string
+	oidcSelfService       bool
+	oidcDisplayName       string
+	corsOrigins           string
+	reflect               bool
+	acmeEnabled           bool
+	acmeBaseURL           string
+	acmeRequireEAB        bool
+	acmeDomains           string
+	acmeValidityDays      int
+	estEnabled            bool
+	estValidityDays       int
+	scepEnabled           bool
+	scepChallenge         string
+	scepValidityDays      int
+	backupDir             string
+	backupInterval        time.Duration
+	backupKeep            int
+	backupAgeRecipients   string
+	alertWebhook          string
+	alertWebhookSecret    string
+	alertSlackWebhook     string
+	alertSlackToken       string
+	alertSlackChannel     string
+	alertSMTPHost         string
+	alertSMTPPort         int
+	alertSMTPUser         string
+	alertSMTPPass         string
+	alertSMTPFrom         string
+	alertSMTPTo           string
+	alertWindow           time.Duration
+	maintainInterval      time.Duration
+	logFormat             string
+	temporalMode          string
+	temporalAddress       string
+	temporalNamespace     string
+	temporalDB            string
+	temporalPort          int
+	temporalTLSCert       string
+	temporalTLSKey        string
+	temporalTLSCA         string
 }
 
 var forbiddenSecretKeys = slices.Concat(
@@ -91,6 +94,7 @@ var forbiddenSecretKeys = slices.Concat(
 	[]string{
 		"passphrase",
 		"admin-password", "admin_password",
+		"admin-tailscale-authkey", "admin_tailscale_authkey",
 		"tsnet-authkey", "tsnet_authkey",
 		"oidc-client-secret", "oidc_client_secret",
 		"alert-webhook-secret", "alert_webhook_secret",
@@ -105,12 +109,20 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf := cmd.PersistentFlags()
 	pf.StringVar(&c.configFile, "config", "", "YAML, TOML, or JSON config file (env PIV_PKI_SERVER_CONFIG)")
 	pf.StringVar(&c.dbPath, "db", "./piv-pki.db", "SQLite database path")
-	pf.StringVar(&c.listenAddr, "listen", "127.0.0.1:8443", "Admin API and web UI listen address")
+	pf.StringVar(&c.adminListen, "admin-listen", "", "Local interface:port for the Admin API and web UI (default: 127.0.0.1:8443; mutually exclusive with --admin-tailscale)")
+	pf.StringVar(&c.adminTailscale, "admin-tailscale", "", "Tailscale tsnet node hostname for the Admin API and web UI (mutually exclusive with --admin-listen)")
+	pf.StringVar(&c.adminTailscaleState, "admin-tailscale-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
+	pf.StringVar(&c.adminTailscaleAuthKey, "admin-tailscale-authkey", "", "Tailscale auth key (or set TS_AUTHKEY env var)")
+	pf.BoolVar(&c.adminTailscaleEphem, "admin-tailscale-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
+	pf.BoolVar(&c.adminTailscaleTLS, "admin-tailscale-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
+	pf.BoolVar(&c.adminTailscaleFunnel, "admin-tailscale-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
 	pf.StringVar(&c.publicAddr, "public-listen", ":8080", "Plain-HTTP CRL/AIA/OCSP listen address (empty to disable)")
+	pf.BoolVar(&c.publicMinimal, "public-minimal", false, "Restrict --public-listen strictly to RFC 5280 endpoints (CRL, AIA, CA certs, OCSP; disables /qr, /ssh, .mobileconfig)")
+	pf.BoolVar(&c.publicSCEP, "public-scep", false, "Also expose /scep on the unencrypted --public-listen server (by default /scep is only on the Admin server)")
 	pf.StringVar(&c.otelEndpoint, "otel-endpoint", "", "OpenTelemetry OTLP gRPC endpoint (e.g. 127.0.0.1:4317; or set OTEL_EXPORTER_OTLP_ENDPOINT)")
 	pf.BoolVar(&c.otelInsecure, "otel-insecure", false, "Use plaintext gRPC for OpenTelemetry OTLP exporter")
-	pf.StringVar(&c.tlsCert, "tls-cert", "", "TLS certificate PEM file for --listen")
-	pf.StringVar(&c.tlsKey, "tls-key", "", "TLS private key PEM file for --listen")
+	pf.StringVar(&c.tlsCert, "tls-cert", "", "TLS certificate PEM file for --admin-listen")
+	pf.StringVar(&c.tlsKey, "tls-key", "", "TLS private key PEM file for --admin-listen")
 	pf.StringVar(&c.passphraseFile, "passphrase-file", "", "File containing CA key passphrase for unattended unlock")
 	pf.StringVar(&c.tpmDevice, "tpm-device", "", "TPM 2.0 device path (default: platform default, e.g. /dev/tpmrm0)")
 	pf.StringVar(&c.tpmPassphraseBlob, "tpm-passphrase-blob", "", "TPM-sealed CA passphrase blob produced by 'piv-pki-server tpm seal'")
@@ -131,19 +143,19 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.corsOrigins, "cors-origins", "", "Comma-separated allowed CORS origins (empty = same-origin only)")
 	pf.BoolVar(&c.reflect, "reflect", false, "Enable gRPC server reflection (v1/v1alpha)")
 	pf.BoolVar(&c.acmeEnabled, "acme", false, "Enable embedded RFC 8555 ACME server at /acme/directory")
-	pf.StringVar(&c.acmeBaseURL, "acme-base-url", "", "Public ACME base URL (e.g. https://ca.home.arpa:8443/acme; defaults to listen address)")
+	pf.StringVar(&c.acmeBaseURL, "acme-base-url", "", "Public ACME base URL (e.g. https://ca.home.arpa:8443/acme; defaults to admin address)")
 	pf.BoolVar(&c.acmeRequireEAB, "acme-require-eab", true, "Require External Account Binding (EAB) for new ACME accounts")
 	pf.StringVar(&c.acmeDomains, "acme-domains", "", "Comma-separated allowed ACME domain suffixes (e.g. home.arpa,internal; empty = any)")
 	pf.IntVar(&c.acmeValidityDays, "acme-validity-days", 90, "Validity period in days for ACME-issued TLS certificates")
 	pf.BoolVar(&c.estEnabled, "est", false, "Enable RFC 7030 EST server at /.well-known/est/")
 	pf.IntVar(&c.estValidityDays, "est-validity-days", 90, "Validity period in days for EST-issued certificates")
-	pf.BoolVar(&c.scepEnabled, "scep", false, "Enable RFC 8894 SCEP server at /scep")
+	pf.BoolVar(&c.scepEnabled, "scep", false, "Enable RFC 8894 SCEP server at /scep (on Admin server; add --public-scep to expose on --public-listen)")
 	pf.StringVar(&c.scepChallenge, "scep-challenge", "", "Shared challengePassword required for SCEP PKIOperation enrollment (or PIV_PKI_SCEP_CHALLENGE)")
 	pf.IntVar(&c.scepValidityDays, "scep-validity-days", 90, "Validity period in days for SCEP-issued certificates")
 	pf.StringVar(&c.backupDir, "backup-dir", "", "Directory for automated online SQLite backups (empty = disabled)")
 	pf.DurationVar(&c.backupInterval, "backup-interval", 24*time.Hour, "Automated SQLite backup interval")
 	pf.IntVar(&c.backupKeep, "backup-keep", 7, "Number of automated SQLite backups to retain")
-	pf.StringVar(&c.backupAgeRecipients, "backup-age-recipients", "", "Comma-separated filippo.io/age recipients (age1..., age1pq1..., or ssh-ed25519) to encrypt automated SQLite backups")
+	pf.StringVar(&c.backupAgeRecipients, "backup-age-recipients", "", "Comma-separated post-quantum age1pq1... recipients to encrypt automated SQLite backups")
 	pf.StringVar(&c.alertWebhook, "alert-webhook", "", "Generic JSON webhook URL for certificate/card expiry alerts (e.g. ntfy/Discord)")
 	pf.StringVar(&c.alertWebhookSecret, "alert-webhook-secret", "", "Optional HMAC-SHA256 signing secret for --alert-webhook (or PIV_PKI_ALERT_WEBHOOK_SECRET)")
 	pf.StringVar(&c.alertSlackWebhook, "alert-slack-webhook", "", "Slack Incoming Webhook URL for expiry alerts (or PIV_PKI_ALERT_SLACK_WEBHOOK)")
@@ -156,12 +168,6 @@ func (c *serverConfig) registerFlags(cmd *cobra.Command) {
 	pf.StringVar(&c.alertSMTPFrom, "alert-smtp-from", "", "Sender email address for SMTP alerts")
 	pf.StringVar(&c.alertSMTPTo, "alert-smtp-to", "", "Comma-separated admin recipient emails for SMTP alerts")
 	pf.DurationVar(&c.alertWindow, "alert-window", 14*24*time.Hour, "Alert when active certs or cards expire within this duration")
-	pf.StringVar(&c.tsnetHostname, "tsnet-hostname", "", "Tailscale tsnet node hostname (empty = disabled; serves Admin API over Tailscale)")
-	pf.StringVar(&c.tsnetStateDir, "tsnet-state-dir", "", "Directory for persistent Tailscale tsnet state (default: <db-dir>/tsnet)")
-	pf.StringVar(&c.tsnetAuthKey, "tsnet-authkey", "", "Tailscale auth key (or set TS_AUTHKEY env var)")
-	pf.BoolVar(&c.tsnetEphemeral, "tsnet-ephemeral", false, "Register the Tailscale tsnet node as ephemeral")
-	pf.BoolVar(&c.tsnetTLS, "tsnet-tls", true, "Serve Admin API over automatic Tailscale HTTPS (:443); false uses HTTP (:80)")
-	pf.BoolVar(&c.tsnetFunnel, "tsnet-funnel", false, "Expose Tailscale tsnet listener publicly via Tailscale Funnel (not recommended for Admin API)")
 	pf.DurationVar(&c.maintainInterval, "maintain-interval", time.Hour, "Background CRL/OCSP maintenance interval")
 	pf.StringVar(&c.logFormat, "log-format", "text", "Log format: text or json")
 	pf.StringVar(&c.temporalMode, "temporal-mode", "embedded", "Temporal workflow engine mode: embedded, external, or off")
@@ -184,10 +190,22 @@ func (c *serverConfig) configCmd() *cobra.Command {
 			s := sheet.New(cmd.OutOrStdout())
 			s.Row("Config file", cmpOr(c.configUsed, "(none)"))
 			s.Row("DB", c.dbPath)
-			s.Row("Listen", cmpOr(c.listenAddr, "(disabled)"))
+			if c.adminTailscale != "" {
+				s.Row("Admin mode", "tailscale")
+				s.Row("Admin Tailscale", c.adminTailscale)
+				s.Row("Tailscale state dir", c.resolvedTSNetDir())
+				s.Row("Tailscale HTTPS", strconv.FormatBool(c.adminTailscaleTLS || c.adminTailscaleFunnel))
+			} else {
+				s.Row("Admin mode", "local")
+				s.Row("Admin listen", c.adminListen)
+				s.Row("TLS enabled", strconv.FormatBool(c.tlsCert != "" && c.tlsKey != ""))
+			}
 			s.Row("Public listen", cmpOr(c.publicAddr, "(disabled)"))
+			if c.publicAddr != "" {
+				s.Row("Public minimal", strconv.FormatBool(c.publicMinimal))
+				s.Row("Public SCEP", strconv.FormatBool(c.publicSCEP))
+			}
 			s.Row("OTel OTLP endpoint", cmpOr(c.otelEndpoint, "(disabled)"))
-			s.Row("TLS enabled", strconv.FormatBool(c.tlsCert != "" && c.tlsKey != ""))
 			s.Row("TPM passphrase blob", cmpOr(c.tpmPassphraseBlob, "(disabled)"))
 			s.Row("Trusted proxies", cmpOr(c.trustedProxies, "(loopback only)"))
 			s.Row("OIDC issuer", cmpOr(c.oidcIssuer, "(disabled)"))
@@ -199,11 +217,6 @@ func (c *serverConfig) configCmd() *cobra.Command {
 				s.Row("OIDC admin groups", cmpOr(c.oidcAdminGroups, "(none)"))
 				s.Row("OIDC self-service", strconv.FormatBool(c.oidcSelfService))
 				s.Row("OIDC display name", c.oidcDisplayName)
-			}
-			s.Row("Tailscale tsnet", cmpOr(c.tsnetHostname, "(disabled)"))
-			if c.tsnetHostname != "" {
-				s.Row("Tailscale state dir", c.resolvedTSNetDir())
-				s.Row("Tailscale HTTPS", strconv.FormatBool(c.tsnetTLS || c.tsnetFunnel))
 			}
 			s.Row("CORS origins", cmpOr(c.corsOrigins, "(same-origin only)"))
 			s.Row("Reflection", strconv.FormatBool(c.reflect))
@@ -248,22 +261,21 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 		EnvPrefix:  "PIV_PKI",
 		ConfigFile: file,
 		Defaults: map[string]any{
-			"db":                 "./piv-pki.db",
-			"listen":             "127.0.0.1:8443",
-			"public-listen":      ":8080",
-			"oidc-groups-claim":  "groups",
-			"oidc-display-name":  "Single Sign-On (OIDC)",
-			"acme-require-eab":   true,
-			"acme-validity-days": 90,
-			"est-validity-days":  90,
-			"backup-interval":    24 * time.Hour,
-			"backup-keep":        7,
-			"alert-window":       14 * 24 * time.Hour,
-			"tsnet-tls":          true,
-			"maintain-interval":  time.Hour,
-			"log-format":         "text",
-			"temporal-mode":      "embedded",
-			"temporal-namespace": "default",
+			"db":                  "./piv-pki.db",
+			"public-listen":       ":8080",
+			"oidc-groups-claim":   "groups",
+			"oidc-display-name":   "Single Sign-On (OIDC)",
+			"acme-require-eab":    true,
+			"acme-validity-days":  90,
+			"est-validity-days":   90,
+			"backup-interval":     24 * time.Hour,
+			"backup-keep":         7,
+			"alert-window":        14 * 24 * time.Hour,
+			"admin-tailscale-tls": true,
+			"maintain-interval":   time.Hour,
+			"log-format":          "text",
+			"temporal-mode":       "embedded",
+			"temporal-namespace":  "default",
 		},
 		ForbiddenKeys: forbiddenSecretKeys,
 	})
@@ -272,8 +284,21 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	}
 	c.configUsed = used
 	c.dbPath = v.GetString("db")
-	c.listenAddr = v.GetString("listen")
+	c.adminListen = strings.TrimSpace(v.GetString("admin-listen"))
+	c.adminTailscale = strings.TrimSpace(v.GetString("admin-tailscale"))
+	if c.adminListen != "" && c.adminTailscale != "" {
+		return errors.New("cannot set both --admin-listen and --admin-tailscale: run the admin server either on a local interface OR on Tailscale")
+	}
+	if c.adminListen == "" && c.adminTailscale == "" {
+		c.adminListen = "127.0.0.1:8443"
+	}
+	c.adminTailscaleState = v.GetString("admin-tailscale-state-dir")
+	c.adminTailscaleEphem = v.GetBool("admin-tailscale-ephemeral")
+	c.adminTailscaleTLS = v.GetBool("admin-tailscale-tls")
+	c.adminTailscaleFunnel = v.GetBool("admin-tailscale-funnel")
 	c.publicAddr = v.GetString("public-listen")
+	c.publicMinimal = v.GetBool("public-minimal")
+	c.publicSCEP = v.GetBool("public-scep")
 	c.otelEndpoint = v.GetString("otel-endpoint")
 	c.otelInsecure = v.GetBool("otel-insecure")
 	c.tlsCert = v.GetString("tls-cert")
@@ -316,6 +341,7 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.backupDir = v.GetString("backup-dir")
 	c.backupInterval = v.GetDuration("backup-interval")
 	c.backupKeep = v.GetInt("backup-keep")
+	c.backupAgeRecipients = v.GetString("backup-age-recipients")
 	c.alertWebhook = v.GetString("alert-webhook")
 	if c.alertWebhookSecret == "" {
 		c.alertWebhookSecret = os.Getenv("PIV_PKI_ALERT_WEBHOOK_SECRET")
@@ -336,11 +362,6 @@ func (c *serverConfig) load(cmd *cobra.Command) error {
 	c.alertSMTPFrom = v.GetString("alert-smtp-from")
 	c.alertSMTPTo = v.GetString("alert-smtp-to")
 	c.alertWindow = v.GetDuration("alert-window")
-	c.tsnetHostname = v.GetString("tsnet-hostname")
-	c.tsnetStateDir = v.GetString("tsnet-state-dir")
-	c.tsnetEphemeral = v.GetBool("tsnet-ephemeral")
-	c.tsnetTLS = v.GetBool("tsnet-tls")
-	c.tsnetFunnel = v.GetBool("tsnet-funnel")
 	c.maintainInterval = v.GetDuration("maintain-interval")
 	c.logFormat = v.GetString("log-format")
 	c.temporalMode = v.GetString("temporal-mode")
@@ -370,7 +391,7 @@ func (c *serverConfig) resolvedACMEBaseURL(tsFQDN string) string {
 	}
 	if tsFQDN != "" {
 		scheme := "https"
-		if !c.tsnetTLS && !c.tsnetFunnel {
+		if !c.adminTailscaleTLS && !c.adminTailscaleFunnel {
 			scheme = "http"
 		}
 		return scheme + "://" + tsFQDN + "/acme"
@@ -379,7 +400,7 @@ func (c *serverConfig) resolvedACMEBaseURL(tsFQDN string) string {
 	if c.tlsCert != "" && c.tlsKey != "" {
 		scheme = "https"
 	}
-	return scheme + "://" + c.listenAddr + "/acme"
+	return scheme + "://" + c.adminListen + "/acme"
 }
 
 func splitCSV(s string) []string {

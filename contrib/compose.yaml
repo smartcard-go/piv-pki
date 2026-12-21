@@ -36,10 +36,10 @@ services:
       - PIV_PKI_ALERT_SLACK_WEBHOOK=${PIV_PKI_ALERT_SLACK_WEBHOOK:-}
     command:
       - --db=/data/piv-pki.db
-      - --listen=
+      - --admin-tailscale=piv-pki
+      - --admin-tailscale-state-dir=/data/tsnet
       - --public-listen=:8080
-      - --tsnet-hostname=piv-pki
-      - --tsnet-state-dir=/data/tsnet
+      - --public-minimal
       - --backup-dir=/data/backups
       - --acme
       - --est

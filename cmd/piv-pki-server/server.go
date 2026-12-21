@@ -161,10 +161,10 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	}
 	go func() {
 		scheme := "https"
-		if !cfg.tsnetTLS && !cfg.tsnetFunnel {
+		if !cfg.adminTailscaleTLS && !cfg.adminTailscaleFunnel {
 			scheme = "http"
 		}
-		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(tsInst.fqdn, cfg.tsnetHostname), "funnel", cfg.tsnetFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
+		log.InfoContext(ctx, "Tailscale tsnet admin server listening", "url", scheme+"://"+cmpOr(tsInst.fqdn, cfg.adminTailscale), "funnel", cfg.adminTailscaleFunnel, "acme", cfg.acmeEnabled, "est", cfg.estEnabled)
 		if err := srv.Serve(tsInst.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("tsnet server: %w", err)
 		}
@@ -172,24 +172,36 @@ func serveTSNetHTTP(ctx context.Context, tsInst *tsnetInstance, h http.Handler, 
 	return srv
 }
 
-func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
+func servePublicHTTP(ctx context.Context, cfg *serverConfig, engine *ca.Engine, trustedProxies *auth.TrustedProxies, scepHandler http.Handler, log *slog.Logger, errCh chan<- error) *http.Server {
 	if cfg.publicAddr == "" {
 		return nil
 	}
+	pubHandler := public.NewHandlerWithOptions(engine, public.Options{Minimal: cfg.publicMinimal})
+	generalLimiter := auth.NewIPRateLimiter(20*time.Millisecond, 120) // 50 req/s, burst 120 per IP
+	heavyLimiter := auth.NewIPRateLimiter(100*time.Millisecond, 30)   // 10 req/s, burst 30 per IP for /ocsp and /qr/
+	scepLimiter := auth.NewIPRateLimiter(6*time.Second, 20)           // strict brute-force limit if --public-scep
+
 	pubMux := http.NewServeMux()
-	if scepHandler != nil {
-		pubMux.Handle("/scep", scepHandler)
+	if scepHandler != nil && cfg.publicSCEP {
+		pubMux.Handle("/scep", auth.RateLimitMiddleware(scepLimiter, trustedProxies, scepHandler))
 	}
-	pubMux.Handle("/", public.NewHandler(engine))
+	pubMux.Handle("/ocsp", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
+	pubMux.Handle("/ocsp/", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
+	pubMux.Handle("/qr/", auth.RateLimitMiddleware(heavyLimiter, trustedProxies, pubHandler))
+	pubMux.Handle("/", auth.RateLimitMiddleware(generalLimiter, trustedProxies, pubHandler))
+
+	wrapped := otelhttp.NewHandler(auth.WithTrustedProxies(trustedProxies, pubMux), "piv-pki-public")
 	srv := &http.Server{
 		Addr:              cfg.publicAddr,
-		Handler:           otelhttp.NewHandler(pubMux, "piv-pki-public"),
+		Handler:           wrapped,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
 	go func() {
-		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr, "scep", cfg.scepEnabled)
+		log.InfoContext(ctx, "public PKI server listening", "addr", cfg.publicAddr, "minimal", cfg.publicMinimal, "public_scep", scepHandler != nil && cfg.publicSCEP)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("public server: %w", err)
 		}
@@ -240,14 +252,14 @@ func bootstrapAuthAndUnlock(ctx context.Context, cfg *serverConfig, engine *ca.E
 }
 
 func warnListenConfig(ctx context.Context, cfg *serverConfig, log *slog.Logger) {
-	if isLoopbackAddr(cfg.listenAddr) {
+	if cfg.adminTailscale != "" || isLoopbackAddr(cfg.adminListen) {
 		return
 	}
 	if cfg.tlsCert == "" || cfg.tlsKey == "" {
-		log.WarnContext(ctx, "admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.listenAddr)
+		log.WarnContext(ctx, "admin server listening on non-loopback address without TLS; terminate TLS in front or pass --tls-cert/--tls-key", "addr", cfg.adminListen)
 	}
 	if cfg.mtlsHeader != "" {
-		log.WarnContext(ctx, "--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.listenAddr)
+		log.WarnContext(ctx, "--mtls-header is enabled on a non-loopback address; ensure a firewall blocks direct access so clients cannot spoof the header", "addr", cfg.adminListen)
 	}
 }
 
@@ -373,7 +385,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 	protos.SetUnencryptedHTTP2(true)
 
 	srv := &http.Server{
-		Addr:              cfg.listenAddr,
+		Addr:              cfg.adminListen,
 		Handler:           handler,
 		Protocols:         protos,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -389,7 +401,7 @@ func buildAdminServer(cfg *serverConfig, engine *ca.Engine, authMgr auth.Authent
 
 func serveAdmin(ctx context.Context, srv *http.Server, cfg *serverConfig, log *slog.Logger, errCh chan<- error) {
 	hasTLS := cfg.tlsCert != "" && cfg.tlsKey != ""
-	log.InfoContext(ctx, "admin server listening", "addr", cfg.listenAddr, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled, "oidc", cfg.oidcIssuer != "")
+	log.InfoContext(ctx, "admin server listening", "addr", cfg.adminListen, "tls", hasTLS, "h2c", !hasTLS, "reflect", cfg.reflect, "acme", cfg.acmeEnabled, "est", cfg.estEnabled, "oidc", cfg.oidcIssuer != "")
 	var err error
 	if hasTLS {
 		err = srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)

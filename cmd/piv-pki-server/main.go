@@ -118,7 +118,7 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	var tsInst *tsnetInstance
 	var tsFQDN string
-	if strings.TrimSpace(cfg.tsnetHostname) != "" {
+	if cfg.adminTailscale != "" {
 		tsInst, err = startTSNet(ctx, cfg, log)
 		if err != nil {
 			return err
@@ -168,11 +168,14 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	adminSrv := buildAdminServer(cfg, engine, authMgr, trustedProxies, runner.Notify, acmeHandler, estHandler, scepHandler, oidcHandler, webauthnHandler, cliLoginHandler)
 	errCh := make(chan error, 3)
-	if cfg.listenAddr != "" {
+	var tsHTTP *http.Server
+	localAdmin := cfg.adminTailscale == ""
+	if localAdmin {
 		go serveAdmin(ctx, adminSrv, cfg, log, errCh)
+	} else {
+		tsHTTP = serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
 	}
-	tsHTTP := serveTSNetHTTP(ctx, tsInst, adminSrv.Handler, cfg, log, errCh)
-	pubSrv := servePublicHTTP(ctx, cfg, engine, scepHandler, log, errCh)
+	pubSrv := servePublicHTTP(ctx, cfg, engine, trustedProxies, scepHandler, log, errCh)
 
 	select {
 	case <-ctx.Done():
@@ -184,6 +187,6 @@ func runServer(parent context.Context, cfg *serverConfig) error {
 
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	shutdownServers(shutCtx, cfg.listenAddr != "", adminSrv, tsHTTP, pubSrv)
+	shutdownServers(shutCtx, localAdmin, adminSrv, tsHTTP, pubSrv)
 	return nil
 }
